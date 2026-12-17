@@ -66,7 +66,7 @@ jobs:
           $tools = [ordered]@{ launcher = 'launcher/launcher.py'; hud = 'usage-hud/hud.py'; weather = 'weather/weather.py'
                                sysmon = 'sysmon/sysmon.py'; layers = 'layers/layers.py' }
           foreach ($name in $tools.Keys) {
-            $extra = if ($name -eq 'hud') { @('--add-data', "$PWD/usage-hud/page.html;.") } else { @() }
+            $extra = if ($name -eq 'hud') { @('--add-data', "$PWD/usage-hud/page.html;.") } elseif ($name -eq 'weather') { @('--add-data', "$PWD/weather/aquarium_assets;aquarium_assets", '--add-data', "$PWD/weather/classic_assets;classic_assets") } else { @() }
             # --specpath 를 build 로 옮기면 상대 경로가 그쪽 기준이 되므로 절대 경로로 넘김
             python -m PyInstaller --noconfirm --onefile --windowed --log-level WARN --name $name --python-option 'X utf8' `
               --paths "$PWD/shared" --distpath dist --workpath build --specpath build @extra $tools[$name]
@@ -77,7 +77,7 @@ jobs:
       - name: 콘솔판 weather.exe --check
         run: |
           python -m PyInstaller --noconfirm --onefile --console --log-level WARN --name weather --python-option 'X utf8' `
-            --paths "$PWD/shared" --distpath build/console --workpath build/console-work --specpath build/console-work weather/weather.py
+            --paths "$PWD/shared" --distpath build/console --workpath build/console-work --specpath build/console-work --add-data "$PWD/weather/aquarium_assets;aquarium_assets" --add-data "$PWD/weather/classic_assets;classic_assets" weather/weather.py
           if ($LASTEXITCODE) { throw "콘솔판 굽기 실패" }
           build/console/weather.exe --check
           if ($LASTEXITCODE) { throw "콘솔판 weather.exe --check 실패 (종료 코드 $LASTEXITCODE)" }

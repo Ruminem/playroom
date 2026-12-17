@@ -10,6 +10,8 @@
 import math
 import random
 
+import classic_motion
+
 SCALE = 3  # 그림 한 칸 = 화면 px
 
 # 색표는 동물마다 따로 — 글자는 제 그림 안에서만 뜻이 있어 한 동물 색을 바꿔도 다른 동물은 그대로임
@@ -575,7 +577,9 @@ class Pet:
                    now, wet=wet)
         mx, my = (SNORK_MOUTH if self.snork else DIVE_MOUTH)[self.DIVER]
         mx = mx if self.right else sw // SCALE - 1 - mx
-        self.mouth = (x + mx * SCALE + SCALE // 2, y + my * SCALE + SCALE // 2)
+        point = getattr(self, '_classic_mouth', None)
+        self.mouth = (x + point[0], y + point[1]) if point is not None else (
+            x + mx * SCALE + SCALE // 2, y + my * SCALE + SCALE // 2)
         self.draw_mood(px, stride, height, sprites, x, y, now)
 
     def paint(self, px, stride, height, sprites, name, x, y, now, floor=None, wet=None):
@@ -584,6 +588,12 @@ class Pet:
         if self.swam is not None:
             a, b = self.PADDLE
             name = self.PRE + (a if int((now - self.swam) / PADDLE_STEP) % 2 == 0 else b)
+        self._classic_mouth = None
+        premium = classic_motion.resolve(self, now, y, wet, SOAK)
+        if premium is not None:
+            segs, self._classic_mouth = premium
+            stamp(px, stride, x, y, segs, self.width, height, floor)
+            return
         segs = sprites[(name, self.right)]
         if wet is not None and wet < y + len(segs) and segs:
             under = sprites[(name, self.right, "wet")]
@@ -951,7 +961,7 @@ class Rabbit(Pet):
     """깡충 뛰어 다니다 서서 귀를 쫑긋함. 놀라면 돌아서 빠르게 뛰어 달아남. Cat 과 같은 겉모습.
     비 오면 자주 웅크려 가만히 있고, 눈 오는 날엔 더 높이 뜀."""
     W, H, FOOT = 14 * SCALE, 14 * SCALE, (2 * SCALE, 13 * SCALE)
-    JUMP = {"hop": (0.42, 34, 20, (2, 6)), "run": (0.3, 60, 28, (4, 6))}  # 한 번에 초, 앞으로 px, 높이 px, 몇 번
+    JUMP = {"hop": (0.54, 34, 17, (2, 6)), "run": (0.42, 60, 23, (4, 6))}  # 한 번에 초, 앞으로 px, 높이 px, 몇 번
     LEAP = {"up": (0.34, 26), "down": (0.34, 18)}  # 제일 높이 깡충. 늘 뛰는 깡충 위에 얹힘
     DIVER, SWIM_V, PEEK = "rabbit", 55, 7  # 긴 귀가 먼저 솟음. 귀가 5줄이라 눈(7번째 줄)까지 내밀면 딱 절반 — 등은 그 밑부터
     PADDLE = ("rab_stand", "rab_jump")
@@ -994,12 +1004,24 @@ class Rabbit(Pet):
             return
         period, dx, up, _ = jump
         up *= 1.5 if self.kind == "snow" else 1
-        p = (now - self.since) % period / period
-        self.alt = 4 * up * p * (1 - p)
-        self.x += dx / period * dt * (1 if self.right else -1)
+        phase = max(0.0, now - self.since) / period
+        if classic_motion.rabbit_hop_available(self):
+            self.alt = up * classic_motion.rabbit_hop_height(phase)
+            start = max(0.0, phase - dt / period)
+            dx = dx * (classic_motion.rabbit_hop_distance(phase) -
+                       classic_motion.rabbit_hop_distance(start))
+        elif classic_motion._load("rabbit", "idle", self.W, self.H) is not None:
+            # Do not levitate an unanimated approved still if the hop is unavailable.
+            self.alt, dx = 0., 0.
+        else:
+            p = phase % 1
+            self.alt = 4 * up * p * (1 - p)
+            dx = dx / period * dt
+        self.x += dx if self.right else -dx
         if self.x <= 0 or self.x >= self.width - self.W:
             self.x = min(max(self.x, 0), max(0, self.width - self.W))
-            self.right = self.x <= 0
+            if self.alt == 0:
+                self.right = self.x <= 0
 
     def pose(self, now):
         if self.leap or self.held or self.air:
@@ -1172,7 +1194,12 @@ def check():
     cat.x, cat.state = 100, "stand"
     cat.draw(px, 500 * 4, 200, sp, 20, 0.0, False)
     rows = [y for y in range(200) if any(px[y * 2000 + 400:(y + 1) * 2000])]
-    assert rows[-1] == 200 - 20 - 1 and rows[0] == 200 - 20 - H, (rows[0], rows[-1])
+    # A cropped clip may leave transparent headroom in the native art box.
+    # Both paths must plant the last opaque row precisely on top of the snow.
+    if classic_motion.resolve(cat, 0.0, 200 - 20 - H, None, SOAK) is None:
+        assert rows[-1] == 200 - 20 - 1 and rows[0] == 200 - 20 - H, (rows[0], rows[-1])
+    else:
+        assert rows[-1] == 200 - 20 - 1 and 200 - 20 - H <= rows[0] <= 200 - 20 - H // 2, (rows[0], rows[-1])
 
     for art, cls in ((BIRD_ART, Bird), (DOG_ART, Dog), (RABBIT_ART, Rabbit), (PENG_ART, Penguin)):
         for name, rows in art.items():
@@ -1262,7 +1289,8 @@ def check():
                 px = bytearray(len(px))
                 a.draw_swim(px, 4000, 450, sp, g, now + KICK)  # 같은 자리, 다음 발차기
                 kicks.add(bytes(px))
-                assert len(kicks) == 2, ("오리발을 참", cls.__name__)
+                expected_kicks = 1 if classic_motion.uses_neutral_pose(a, now) else 2
+                assert len(kicks) == expected_kicks, (cls.__name__, len(kicks), expected_kicks)
                 kicks.clear()
         assert lifts[0] < 5 and lifts[60] < SWIM_RISE + SWIM_BOB + 1, ("바닥에서 천천히 떠오름", cls.__name__, lifts[:61:20])
         assert SWIM_DEPTH[0] < max(lifts) <= SWIM_DEPTH[1] + SWIM_BOB, (cls.__name__, max(lifts))

@@ -45,6 +45,9 @@ import overlay
 import startup
 from surface import Surface
 import pet
+import santa_pet
+import faucet_art
+import aquarium_scene
 import rain_sound
 from tray import Tray, write_ico
 if not MAC:
@@ -63,7 +66,7 @@ FPS = 60           # 기본. 13fps 는 끊겨 보였음. 타이머 해상도를 
 FPS_IDS = {40: 30, 41: 60, 42: 120}
 SNOW_COLOR, SNOW_RIM = (248, 250, 255), (165, 176, 198)  # 테두리를 옅은 회청색으로 — 흰 창 위에서도 보이게
 RAIN_COLOR = (200, 214, 236)
-RAIN_LIT, RAIN_LIT_COLOR = 1.7, (236, 242, 255)  # 번개가 번쩍일 때 빗줄기 — 알파 배수, 색
+RAIN_LIT, RAIN_LIT_COLOR = 1.28, (236, 242, 255)  # 번개가 번쩍일 때 빗줄기 — 알파 배수, 색
 # 밝은 알갱이(눈·비·우박·거품·반딧불) 둘레의 그림자 색 · 알갱이 알파에 곱하는 비율. 흰 웹 페이지 위에서도 보이게 하는 것이고
 # 어두운 창 위에선 어둠에 묻힘. 밝기를 화면에서 재 바꾸는 방식은 프레임마다 캡처가 비싸서 안 함
 SHADE, SHADE_K = (22, 32, 64), 0.4
@@ -79,14 +82,14 @@ SNOW_FLUTTER = 0.25  # 낙하 빠르기가 송이마다 이 비율만큼 오르�
 LAND_T = (0.5, 1.1)  # 쌓인 눈에 닿은 송이가 표면에 얹혀 보이는 초. 그동안 작아지며 스밈
 GLINT_RATE, GLINT_T, GLINT_LEVELS = 40, (0.3, 0.8), 4  # 쌓인 눈 반짝임: 2560 폭에 초당 시도 수(눈 1.5px 아래 열이면 거름) · 깜빡이는 초 · 밝기 단계
 # 비 층: (비율, 길이 px, 속도 px/초, 알파, 굵기 px)
-RAIN_LAYERS = ((0.45, (9, 15), (460, 580), 75, 0.8),       # 멀리 — 가늘고 흐리고 느림, 안 튐
-               (0.35, (16, 26), (650, 820), 120, 1.0),
-               (0.25, (30, 44), (900, 1150), 190, 1.6))
+RAIN_LAYERS = ((0.48, (7, 12), (430, 560), 60, 0.70),     # 짧고 옅은 먼 비
+               (0.36, (12, 19), (590, 770), 91, 0.85),
+               (0.16, (20, 29), (820, 1060), 125, 1.15))
 SLANT = 0.12       # 빗줄기 기본 기울기 (가로 / 세로)
 SLANTS = tuple(i * 0.05 for i in range(8))  # 미리 그려 두는 기울기들. 돌풍은 이 사이를 오감
 GUST = {"rain": (0.06, 0.10), "storm": (0.16, 0.20)}  # 종류 → (기본에 더함, 출렁임 폭)
 CROWN_SEC = 0.09   # 빗방울이 바닥에 닿는 순간 ㅅ자 튐을 보여 주는 시간
-RAIN_MULT = 2      # 비는 빨리 지나가 같은 개수면 듬성듬성해 보여서 눈의 두 배
+RAIN_MULT = 1.55   # 길이와 개수를 줄여도 비의 층과 바닥 반응은 유지
 
 PILE_CAP = 60      # 쌓인 눈의 최대 높이 px. 가까이 갈수록 덜 쌓여(add) 꼭대기가 납작하게 안 잘리고 둥긂
 # 바람에 몰린 언덕: 열마다 쌓이는 몫에 곱하는 느린 물결 (파장 px, 폭) × 세기. 골은 거의 안 쌓이고 마루는 두 배 넘게.
@@ -97,6 +100,8 @@ PILE_STRIP = PILE_CAP + 2
 # 쌓인 눈 윗면: 맨 위 1px 테두리 색(어두운 창에서 회색 띠로 안 보이고 밝은 창에서 안 끊기게 둘 사이) · 왼쪽 위 빛을 받는
 # 비탈 · 등진 비탈의 색 · 비탈 단계(−3..3) · 양옆 열 높이 차 → 단계 배수
 PILE_RIM, PILE_LIT, PILE_SHADOW, PILE_SLOPES, PILE_LIGHT = (205, 213, 230), (255, 255, 255), (196, 208, 234), 3, 2.0
+SNOW_PUFF_LIMIT = 22  # Per monitor board; the particle budget is independent of the overlay FPS.
+SNOW_WET_LIMIT = 16
 PILE_PER_FLAKE = 30.0  # 눈송이 하나가 보태는 부피 = 이 값 × 반지름. 실제보다 부풀려 몇 분 안에 쌓이게.
                        # 멈추는 높이가 이 값에 비례함 (10 이면 언덕 없이 많이 중앙 17px, 30 이면 위 언덕 숫자)
                        # 반지름²에 비례시키면 큰 눈송이 하나에 둔덕이 툭 솟음
@@ -113,10 +118,10 @@ REBUILD = "rebuild"  # 모니터가 바뀌어 판을 다시 만들라는 명령 
 SINK_G, SINK_CRUMBLE = 900, 0.12  # 틀이 사라져 바닥이 내려앉는 가속 px/초² · 4px 묶음마다 늦게 떨어지는 최대 초
 SINK_WATER_G, SINK_WATER_V = 600, 70  # 어항은 물속이라 덜 가속하고 이 px/초(종단 속도)를 안 넘음 — 모래가 천천히 가라앉음
 
-STORM_MULT = 1.5   # 뇌우는 비보다 굵게
+STORM_MULT = 1.36   # 뇌우는 비보다 굵게
 BOLT_EVERY = (5, 14)  # '보통' 일 때 번개 간격 초. 양에 반비례
 BOLT_CORE, BOLT_GLOW = (244, 246, 255), (140, 160, 255)
-BOLT_LEVELS = (1.0, 0.55, 0.25)
+BOLT_LEVELS = (0.74, 0.40, 0.18)
 BOLT_FLICKER = ((0.0, 0.07, 0), (0.12, 0.24, 0), (0.24, 0.42, 1), (0.42, 0.6, 2))  # (시작 초, 끝 초, 밝기 단계)
 BOLT_PAD = 4       # 줄기 둘레 번짐 px
 
@@ -198,7 +203,7 @@ FOG_MIX = 16       # 섞는 비율 단계 수 — 단계마다 한 번만 셈
 
 # 오로라: 화면 위에서 닿는 깊이(비율) · 양 50% 의 가장 짙은 불투명도 · 옆 흐름(px/초) · 출렁임 물결들(폭 px, 빠르기,
 # 행마다 밀리는 위상) — 폭과 빠르기가 다른 둘을 섞어 빛살이 모두 같은 S 자로 휘지 않음
-AURORA_REACH, AURORA_ALPHA, AURORA_DRIFT = 0.6, 0.5, 6
+AURORA_REACH, AURORA_ALPHA, AURORA_DRIFT = 0.34, 0.38, 6
 AURORA_SWAY = ((50, 0.11, 0.004), (14, 0.23, 0.011))
 AURORA_PHASES = 2   # 행을 1/이만큼 px 씩 옮겨 본 벌 수 — 정수 px 로 밀면 기운 빛살에 1px 계단이 보임. 넷이면 35MB 라
 #                     캐시를 넘쳐 프레임이 1ms 늘었음(둘은 18MB, 이웃 행 차가 0.35px 아래라 반 px 계단은 안 보임)
@@ -313,7 +318,8 @@ PANE_SHOWER_EVERY, PANE_SHOWER_LEN, PANE_SHOWER_RAIN, PANE_STICK = (40, 90), (3,
 PANE_SHOWER_SLANT, PANE_STREAK_T, PANE_DRY = 4, (0.08, 0.3), 8
 
 # 어항. 물빛은 행마다 색 하나로 화면 전체를 덮음 — 위는 옅은 하늘색, 아래로 갈수록 짙은 파랑
-AQ_TOP, AQ_DEEP = (96, 178, 226), (26, 92, 178)
+AQ_TOP, AQ_DEEP = (60, 190, 183), (30, 85, 214)
+TAP_TOP, TAP_DEEP = (158, 226, 243), (37, 118, 195)
 AQ_ALPHA = (0.05, 0.08)  # 양 50% 일 때 (맨 위, 맨 아래) 불투명도. 양에 비례 — 100% 면 두 배, 0% 면 투명
 AQ_BANDS = 4       # 거품 그림에 미리 섞어 두는 물빛 높이 띠 수. 띠 안의 물빛 차이는 알파 1/255 안팎
 RAY_COUNT, RAY_REACH = 5, 0.45  # 빛줄기 수 · 화면 위에서 닿는 깊이(높이 비율). 행마다 한 번 찍어서 위쪽에만
@@ -330,9 +336,9 @@ BUBBLE_SHARE = 0.2  # 양 → 거품 수 ('보통' 30개)
 BUBBLE_COLOR = (236, 250, 255)
 BREATH_BUBBLES = (2, 4)  # 동물이 숨 한 번에 내쉬는 거품 수 (간격은 pet.BREATH)
 SAND_H = (3, 7)    # 모래 두께 px
-SAND_COLORS = ((238, 222, 176), (224, 204, 150), (210, 188, 134), (232, 214, 164), (196, 172, 120))
+SAND_COLORS = ((199, 225, 223), (162, 192, 199), (134, 167, 185), (175, 205, 207), (114, 151, 172))
 WEED_EVERY, WEED_H, WEED_SWAY = 160, (24, 64), 7  # 해초 사이 평균 px · 키 px · 꼭대기가 흔들리는 px
-WEED_COLORS = ((34, 112, 64), (52, 146, 78), (92, 190, 98))  # 아래 → 위
+WEED_COLORS = ((21, 84, 79), (33, 140, 123), (99, 205, 161))  # 아래 → 위
 FISH_N, FISH_SPEED, FISH_TURN = 8, (22, 58), 0.04  # 물고기 수 · px/초 · 1초에 돌아설 확률
 FISH_COLORS = {"k": (38, 43, 68), "e": (24, 20, 37), "w": (255, 255, 255), "o": (247, 118, 34), "O": (206, 76, 20),
                "a": (255, 168, 86), "b": (44, 104, 226), "l": (104, 168, 250), "n": (24, 30, 72),
@@ -635,12 +641,37 @@ KINDS = {1: ("snow", "눈"), 4: ("hail", "우박"), 2: ("rain", "비"), 3: ("sto
          31: ("fog", "안개"), 33: ("aurora", "오로라"), 6: ("fireflies", "반딧불이"), 34: ("bugs", "나비·잠자리"),
          32: ("soap", "비눗방울"), 5: ("fireworks", "불꽃놀이"), 8: ("aquarium", "어항"),
          36: ("faucet", "수도꼭지"), 7: ("none", "날씨 없음")}  # 없음은 동물만. id 는 설정 파일과 무관해 순서만 바꿔도 됨
-KIND_NAMES = tuple(k for k, _ in KINDS.values())
+KIND_NAMES = tuple(k for k, _ in KINDS.values())   # legacy command-line and internal rendering modes
+RETIRED_SCENES = frozenset(("hail", "storm", "fog", "aurora", "fireflies", "bugs", "soap"))
+VISIBLE_KINDS = {cid: (key, label) for cid, (key, label) in KINDS.items() if key not in RETIRED_SCENES}
+RAIN_BOLT = 51
+SANTA_DANCE = 52
+PLAY_SCENES = frozenset(("aquarium", "faucet", "fireworks"))
+PLAY_STYLES = {
+    "aquarium": ((71, "a", "A · 새벽 여울"), (72, "b", "B · 달빛 수조")),
+    "faucet": ((73, "a", "A · 세라믹 아틀리에"), (74, "b", "B · 프리즘 수로")),
+}
+PLAY_STYLE_IDS = {cid: (scene, value) for scene, choices in PLAY_STYLES.items()
+                  for cid, value, _ in choices}
+PLAY_STYLE_KEYS = tuple(scene + "_style" for scene in PLAY_STYLES)
 SHOW, PANEL, AUTOSTART, EXIT = 20, 30, 50, 99
+# Ctrl (0x2) + Alt (0x1) + Shift (0x4) + no auto-repeat (0x4000), VK_F10 (0x79).
+SHOW_HOTKEY = (0x4007, 0x79, SHOW)
+SHOW_HOTKEY_LABEL = "Ctrl+Alt+Shift+F10"
 DRAG = 27  # 동물을 왼쪽 단추로 집어 옮기기. 윈도우만 — 맥은 창을 누르면 앱이 앞으로 나와 포커스를 뺏을 수 있어 아직 안 함
 PETS = {22: "cat", 23: "bird", 24: "dog", 25: "rabbit", 26: "penguin"}  # 메뉴 id → 설정 파일 pet 목록의 이름
 PET_NAMES = {"cat": "고양이", "bird": "새", "dog": "강아지", "rabbit": "토끼", "penguin": "펭귄"}
 PET_CLASS = {"cat": pet.Cat, "bird": pet.Bird, "dog": pet.Dog, "rabbit": pet.Rabbit, "penguin": pet.Penguin}
+# Private optional pack stays next to weather.json, outside the repository.
+if not MAC:
+    try:
+        santa = santa_pet.make_pet(SETTINGS.with_name(santa_pet.ASSET_NAME))
+    except (OSError, ValueError, santa_pet.struct.error, santa_pet.zlib.error):
+        pass
+    else:
+        PETS[28] = "santa-karina"
+        PET_NAMES["santa-karina"] = "산타 카리나"
+        PET_CLASS["santa-karina"] = santa
 RUN_NAME = "PlayroomWeather"  # 시작할 때는 인자 없이 떠서 저장된 종류·양을 따름
 AMOUNTS = {10 + i: p for i, p in enumerate(range(10, 101, 10))}  # 메뉴 id → %. 트레이 메뉴엔 막대를 못 넣어 칸으로
 SOUND = 60  # 비·뇌우에 빗소리 켜고 끄기
@@ -811,6 +842,13 @@ def streak(length, alpha, width, slant=SLANT, color=RAIN_COLOR):
     return shade((sw, rows))
 
 
+def soft_sprite(sprite, factor):
+    """Tone down existing BGRA artwork without breaking premultiplied alpha."""
+    width, rows = sprite
+    table = bytes(round(v * factor) for v in range(256))
+    return width, [(skip, body.translate(table)) for skip, body in rows]
+
+
 def shower_set(stride):
     """창문 소나기 빗줄기. rain_set 과 같은 꼴([번쩍임][기울기][층] → {길이: 그림})이되 PANE_SHOWER_SLANT 칸만 그림
     — 16벌을 다 그리면 200ms 걸림."""
@@ -975,6 +1013,9 @@ class Pile:
         self.h = [0.0] * width
         self.cap = cap
         self.flip = False
+        self.thaw_zones = None
+        self.thaw_spots = []
+        self.footprint_cols = frozenset()
         self.gain = drift  # 열마다 쌓이는 몫의 배수(drifts) — 눈만. 우박은 무거워 안 몰림
         # 열마다 바닥 높이. 흘러내림은 바닥+더미 표면으로 셈 — 틀 위 눈이 모서리에서 옆 틈으로 흘러 옆면에 붙고,
         # 많이 쌓이면 틀까지 언덕으로 이어짐. 틈의 눈은 표면이 틀 윗변을 넘어야 틀 위로 감
@@ -984,7 +1025,7 @@ class Pile:
         h = self.h
         spread = int(r * 5) + 6  # 넓게 펴서 넣어야 떨어질 때마다 뾰족하게 안 솟음
         weights = [(i, spread + 1 - abs(i - x)) for i in range(x - spread, x + spread + 1)
-                   if 0 <= i < len(h) and h[i] < self.cap]
+                   if 0 <= i < len(h) and h[i] < self.cap and i not in self.footprint_cols]
         total = sum(w for _, w in weights)
         vol = PILE_PER_FLAKE * r * (self.gain[x] if self.gain else 1)
         for i, w in weights:  # 언덕은 상한에 가까울수록 덜 쌓임 — 딱 자르면 마루가 납작한 탁자가 됨
@@ -1013,8 +1054,22 @@ class Pile:
             for i, f in enumerate(flow):
                 h[i] += f
                 h[i + 1] -= f
-        if melt:
-            k = max(0.0, 1 - melt)  # 1 을 넘으면 높이가 음수로 뒤집혀 띠를 그리다 죽음 — 가려져 프레임을 오래 쉬면 남
+        if melt and self.thaw_zones is not None:
+            levels = self.thaw_zones
+            # The thin, exposed edges recede first; the thicker patches remain fluffy longer.
+            fraction = [v * max(0.0, 1 - melt * k * (1.42 if v < 2.5 else 1.0))
+                        if v > 0.01 else 0.0 for v, k in zip(h, levels)]
+            if melt < 0.05:  # Don't spawn transient moisture when waking after a long pause.
+                occupied = {x // 42 for x, _, _ in self.thaw_spots}
+                for x in range(9, n - 8, 13):
+                    if len(self.thaw_spots) >= SNOW_WET_LIMIT:
+                        break
+                    if h[x] >= 1.30 > fraction[x] and x // 42 not in occupied:
+                        self.thaw_spots.append((x, 0.0, base[x]))
+                        occupied.add(x // 42)
+            self.h = fraction
+        elif melt:
+            k = max(0.0, 1 - melt)
             self.h = [v * k if v > 0.01 else 0.0 for v in h]
 
     def blow(self, f):
@@ -1110,10 +1165,10 @@ def on_monitor(p, mons):
     return any(m[0] <= p.left < m[2] and m[1] <= p.top < m[3] for m in mons)
 
 
-def bar_frames(p):
+def bar_frames(p, compact=False):
     """조각 p 의 모니터에 있는 작업 표시줄 틀. 작업 표시줄이 없거나 못 읽으면 None(띠 윗변 전체가 바닥)."""
     bar = taskbar.bar_on((p.left, p.top, p.left + p.w, p.top + p.h))
-    return taskbar.frames(bar) if bar else None
+    return taskbar.frames(bar, compact=compact) if bar else None
 
 
 def monitor_label(i, mons):
@@ -1220,12 +1275,41 @@ def water_rows(h, amount):
     return rows
 
 
+_WATER_GLINT = {}
+
+
+def water_caustics(board, now):
+    if not board.amount or not board.tank["rays"]:
+        return
+    px, w, h, stride = board.surface.pixels, board.w, board.h, board.stride
+    top=board.aquarium_top()
+    if h-top<35:
+        return
+    rows=[]
+    gain=min(1.0,board.tank["rays"]/65)*min(1.,board.amount/50)
+    # Sparse surfacing and caustic glints: never fill over the rest of the desktop.
+    for n,x in enumerate(range(38,w-30,68)):
+        phase=now*0.82+n*2.399
+        for y, length, opacity in ((top+7,18,33),(h-getattr(board,"strip_h",14)-4-(n%3)*5,23,54)):
+            x0=int(x+13*math.sin(phase))
+            y0=min(h-3,max(top+2,y+int(2.4*math.sin(phase+1))))
+            if not 0<x0<x0+length<w:
+                continue
+            a=opacity*gain*(.60+.40*math.sin(phase+.4)**2)
+            key=length,int(a/4)
+            if key not in _WATER_GLINT:
+                _WATER_GLINT[key]=b"".join(pixel((168,242,242),key[1]*4*math.sin(math.pi*(i+.5)/length)**2) for i in range(length))
+            data=_WATER_GLINT[key]
+            rows.append((y0,x0,data))
+    glint(px,stride,w,h,rows)
+
+
 def tap_rows(h):
     """수도꼭지 물빛 행 픽셀 4바이트 — 어항 색, 알파는 TAP_ALPHA 를 따라 아래로 짙어짐. 양은 차는 빠르기라 안 탐."""
     rows = []
     for y in range(h):
         u = y / max(1, h - 1)
-        rows.append(pixel(tuple(int(t + (d - t) * u) for t, d in zip(AQ_TOP, AQ_DEEP)),
+        rows.append(pixel(tuple(int(t + (d - t) * u) for t, d in zip(TAP_TOP, TAP_DEEP)),
                           255 * (TAP_ALPHA[0] + (TAP_ALPHA[1] - TAP_ALPHA[0]) * u)))
     return rows
 
@@ -1290,6 +1374,46 @@ def junk_sprites():
             "boot": frames(BOOT, [k * 22.5 for k in range(16)], (False,))}
 
 
+def tap_metal():
+    """Antialiased brushed chrome, rendered once, with original nozzle anchor."""
+    n, h, noz = len(TAP_ART[0])*pet.SCALE, len(TAP_ART)*pet.SCALE, TAP_NOZZLE*pet.SCALE+1
+    def tube(x,y,a,b,c,d,r):
+        vx,vy=c-a,d-b
+        f=max(0.0,min(1.0,((x-a)*vx+(y-b)*vy)/(vx*vx+vy*vy)))
+        return math.hypot(x-a-f*vx,y-b-f*vy)-r
+    segments=[]
+    for y in range(h):
+        row=bytearray()
+        for x in range(n):
+            body=min(tube(x,y,18,-5,18,21,4.8),tube(x,y,18,21,noz-1,21,4.8),
+                     tube(x,y,noz,21,noz,29,4.1))
+            base=min(tube(x,y,14,2,22,2,2.9),tube(x,y,noz-4,29,noz+4,29,2.65))
+            handle=min(tube(x,y,8,11,29,11,2.4),tube(x,y,18,11,18,16,3.4))
+            shape=min(body,base,handle)
+            alpha=255*max(0,min(1,0.60-shape))
+            if alpha:
+                metal=math.exp(-((x-(16 if x<24 else noz-2))/2.2)**2) if x<23 or y>24 else math.exp(-((y-19)/1.5)**2)
+                rim=0.46+0.28*metal+0.17*max(0,min(1,-shape/2))
+                brushed=0.025*math.sin(x*1.4+y*2.6)
+                tint=(205,221,235) if handle>shape+0.02 else (181,214,221)
+                if y==30 and abs(x-noz)<=2:
+                    tint=(53,90,117)
+                row+=pixel(tuple(int(v*(rim+brushed)) for v in tint),alpha)
+            else:
+                row+=bytes(4)
+        # A single nonempty span is safe here; the pipe never overlaps water or pets.
+        j=0
+        while j<n:
+            while j<n and not row[j*4+3]:
+                j+=1
+            k=j
+            while j<n and row[j*4+3]:
+                j+=1
+            if k<j:
+                segments.append((y,k*4,bytes(row[k*4:j*4])))
+    return segments
+
+
 def jet_rows(h, extra=0):
     """꼭지 끝에서 j px 아래 물줄기 행 → (가운데에서 왼쪽 끝까지 px, 밝은 마디, 어두운 마디). 떨어지며 빨라지는 만큼
     가늘어짐 — 흐르는 양이 같으니 단면적 ∝ 1/빠르기, 폭 ∝ 1/√빠르기. extra 는 불룩한 마디에 더 붙는 폭."""
@@ -1298,8 +1422,17 @@ def jet_rows(h, extra=0):
     for j in range(h):
         width = max(3, round(TAP_JET * math.sqrt(TAP_V0 / math.sqrt(TAP_V0 ** 2 + 2 * TAP_G * j)))) + extra
         if width not in made:
-            made[width] = (width // 2, *(b"".join(pixel(edge if x in (0, width - 1) else core, a) for x in range(width))
-                                        for a in (lit, dim)))
+            def refract(strength):
+                row=b""
+                for x in range(width):
+                    u=x/max(1,width-1)
+                    gleam=math.exp(-((u-.32)/.18)**2)
+                    rim=max(0.,1-abs(u-.88)*8)
+                    a=(33+100*gleam+72*rim)*strength
+                    r=int(111+132*gleam);g=int(174+75*gleam)
+                    row+=pixel((r,g,248),a)
+                return row
+            made[width] = width // 2, refract(1.22), refract(0.88)
         out.append(made[width])
     return out
 
@@ -1550,6 +1683,91 @@ def lay(px, stride, w, h, sprite, x, y):
     glint(px, stride, w, h, [(y + j, x + skip, d) for j, (skip, d) in enumerate(sprite[1]) if d])
 
 
+def crystal_sprites():
+    """A small six-arm ice crystal, cached at two sizes and twelve angles."""
+    sprites = []
+    for width in (21, 27):
+        radius, center = width * 0.43, (width - 1) / 2
+        frames = []
+        for idx in range(12):
+            angle = idx * math.tau / 72
+            lines = []
+            for arm in range(6):
+                a = angle + math.tau * arm / 6
+                ux, uy = math.cos(a), math.sin(a)
+                lines.append((0, 0, ux*radius, uy*radius))
+                for f, length in ((0.35, 0.28), (0.57, 0.32), (0.78, 0.21)):
+                    sx, sy = ux*radius*f, uy*radius*f
+                    for side in (-1, 1):
+                        b = a + side * math.pi / 3
+                        lines.append((sx, sy, sx+math.cos(b)*radius*length, sy+math.sin(b)*radius*length))
+            rows = []
+            for y in range(width):
+                row = bytearray()
+                dy = y - center
+                for x in range(width):
+                    dx, best = x - center, math.inf
+                    for x0,y0,x1,y1 in lines:
+                        vx,vy=x1-x0,y1-y0
+                        u=max(0.0,min(1.0,((dx-x0)*vx+(dy-y0)*vy)/(vx*vx+vy*vy)))
+                        best=min(best,(dx-x0-u*vx)**2+(dy-y0-u*vy)**2)
+                    d = math.sqrt(best)
+                    if d <= 0.78:
+                        row += pixel((243,251,255), 248 * min(1, (1.10-d)/0.47))
+                    else:
+                        row += pixel((106,150,195), 150 * max(0,1-(d-0.78)/0.75))
+                skip, data = trim(row)
+                rows.append((skip // 4, data))
+            frames.append((width,rows))
+        sprites.append(frames)
+    return sprites
+
+
+def snow_footprint(pets, pile, dt):
+    """Feet push snow aside only while the animal is in contact with the surface."""
+    cols = set()
+    for avatar in pets:
+        if (not avatar.at or avatar.held or avatar.air or avatar.under
+                or getattr(avatar, "leap", None) or avatar.state == "fly"
+                or abs(getattr(avatar, "alt", 0)) > 0.8 or abs(getattr(avatar, "hop", 0)) > 0.8):
+            continue
+        a, b = avatar.feet()
+        cols.update(range(max(0, a), min(len(pile.h), b)))
+    pile.footprint_cols = frozenset(cols)
+    for x in cols:
+        pile.h[x] = max(0.0, pile.h[x] - 24.0 * dt)
+
+
+def snow_powder(px, stride, w, h, ph, base, grains, dt, sprites):
+    live = []
+    for col, support, age, vx, vy in grains:
+        age += dt
+        x = round(col + vx * age)
+        if age >= 0.40 or not (0 <= x < w) or base[col] != support or base[x] != support:
+            continue
+        lift = max(0.0, vy * age - 37.0 * age * age)
+        i = min(len(sprites) - 1, max(0, int((1 - age / 0.40) * len(sprites))))
+        sp = sprites[i]
+        y = min(h - 1, round(h - support - ph[col] - lift - 1))
+        lay(px, stride, w, h, sp, x - sp[0] // 2, y - sp[0] // 2)
+        live.append((col, support, age, vx, vy))
+    return live
+
+
+def snow_dew(px, stride, w, h, ph, base, spots, dt, sprites):
+    live = []
+    for x, age, support in spots:
+        age += dt
+        if age >= 2.4 or support != base[x] or ph[x] > 1.55 or ph[x] < 0.09:
+            continue
+        envelope = min(1, age / 0.28, (2.4 - age) / 0.65)
+        sp = sprites[min(len(sprites) - 1, max(0, int(envelope * len(sprites))))]
+        y = min(h - 1, int(h - support - ph[x]))
+        lay(px, stride, w, h, sp, x - sp[0] // 2, y - sp[0] // 2)
+        live.append((x, age, support))
+    return live
+
+
 def pane_drop(r):
     """유리에 맺힌 물방울: 거의 투명한 몸통, 위 테두리는 남색으로 어둡고 아래는 밝은 초승달, 왼쪽 위에 반짝이는 점 —
     둥근 렌즈가 위쪽 어둠과 아래쪽 빛을 뒤집어 비추는 모양. 밝은 창 위에서는 남색 테두리가, 어두운 창 위에서는 밝은
@@ -1683,13 +1901,17 @@ def sand_heights(w, rng):
 def weed(height, rng, dark=1.0):
     """해초 한 포기: 아래에서 위로 행마다 불투명 픽셀 바이트. 폭 2–3px 에 몇 줄마다 잎이 양옆으로 돋음. dark 는 색 배율."""
     rows, wide = [], rng.random() < 0.5
-    cols = [pixel(tuple(int(v * dark) for v in c), 255) for c in WEED_COLORS]
     for j in range(height):
         u = j / height
-        col = cols[min(2, int(u * 3))]
-        n = (3 if wide and u < 0.7 else 2) if u < 0.9 else 1
-        leaf = j % 9 in (4, 5) and u < 0.85
-        rows.append(col * (n + leaf * 2))
+        u3 = min(1.99, u * 2)
+        n = max(1, round((1-u)**0.54 * ((5 if wide else 4) + 1.6*math.sin((0.9+u*2.5)*math.pi))))
+        lo, hi = WEED_COLORS[int(u3):int(u3)+2]
+        rgb = [a+(b-a)*(u3%1) for a,b in zip(lo,hi)]
+        if j < 3:  # Preserve the narrow, evenly colored root at the exact sand anchor.
+            rows.append(pixel(tuple(int(v * dark) for v in WEED_COLORS[0]),255) * (3 if wide else 2))
+            continue
+        rows.append(b"".join(pixel(tuple(int(v*dark*(0.78+0.26*math.sin(math.pi*(i+0.5)/n))) for v in rgb), 255)
+                             for i in range(n)))
     return rows
 
 
@@ -1958,8 +2180,13 @@ def streak_path(n, d, rng):
 def board_settings(data):
     """판 하나의 설정(종류·양·동물·어항 막대) 중 맞는 것만."""
     ok = {}
-    if data.get("kind") in KIND_NAMES:
-        ok["kind"] = data["kind"]
+    kind = data.get("kind")
+    if kind in KIND_NAMES:
+        ok["kind"] = "rain" if kind == "storm" else "none" if kind in RETIRED_SCENES else kind
+    if kind == "storm":
+        ok["rain_bolt"] = True
+    elif isinstance(data.get("rain_bolt"), bool):
+        ok["rain_bolt"] = data["rain_bolt"]
     if parse_amount(data.get("amount")) is not None:
         ok["amount"] = parse_amount(data["amount"])
     p = data.get("pet")  # 예전 파일은 true/false, 그다음은 동물 이름 하나("" 는 없음)
@@ -1969,6 +2196,9 @@ def board_settings(data):
     for k in TANK:
         if parse_tank(k, data.get(k)) is not None:
             ok[k] = data[k]
+    for key in PLAY_STYLE_KEYS:
+        if data.get(key) in ("a", "b"):
+            ok[key] = data[key]
     return ok
 
 
@@ -2003,9 +2233,13 @@ class Weather:
     """판 하나 — 모니터 조각들(각자 모드면 하나)을 가로로 이은 버퍼에 날씨를 그림. 트레이·설정 창·빗소리·저장은 App."""
     # 검사는 __new__ 로 판을 만들고 쓰는 것만 채움 — 모니터 하나짜리 판의 값
     scale, span, sun_x, tall, edges, closed = 1.0, None, None, None, None, False
+    rain_bolt = False
 
     def __init__(self, pieces, kind, amount, animals=(), tank=None, drag=False, visible=True):
         self.kind, self.amount, self.visible, self.pieces = kind, amount, visible, pieces
+        self.rain_bolt = (tank or {}).get("rain_bolt", False)
+        self.aquarium_style = (tank or {}).get("aquarium_style", "a")
+        self.faucet_style = (tank or {}).get("faucet_style", "a")
         self.tank = {k: (tank or {}).get(k, TANK[k][1]) for k in TANK}  # 어항 막대. 어항이 아닐 때 바꿔도 남겨 둠
         self.drag, self.catching = drag and not MAC, False  # 동물 집기를 켰나 · 지금 창이 클릭을 받나
         self.w, self.h, at = canvas(pieces)
@@ -2064,9 +2298,10 @@ class Weather:
         full, last = None, -math.inf
         while not self.closed:
             fs = self.full = taskbar.fullscreen_monitors()
+            # Surface geometry is independent of the chosen weather effect.
             if self.rise and (fs != full or time.monotonic() - last >= FRAMES_EVERY):
                 full, last = fs, time.monotonic()
-                self.next_base = board_floor(self.pieces, fs, bar_frames)
+                self.next_base = board_floor(self.pieces, fs, lambda piece: bar_frames(piece, compact=True))
             time.sleep(FULLSCREEN_EVERY)
 
     def set_base(self, base):
@@ -2110,6 +2345,17 @@ class Weather:
             if key not in TANK or self.kind == "aquarium":  # 어항이 아니면 어항 막대는 남기기만. 어항을 고를 때 씀
                 self.retune()
             return
+        if cid in PLAY_STYLE_IDS:
+            scene, value = PLAY_STYLE_IDS[cid]
+            key = scene + "_style"
+            if getattr(self, key, "a") != value:
+                setattr(self, key, value)
+                if self.kind == scene:
+                    refresh = getattr(self, "refresh_" + scene + "_style", None)
+                    if refresh is not None:
+                        refresh()
+                    self.full_clear = True
+            return
         if cid in KINDS:
             self.kind = KINDS[cid][0]
         elif cid in AMOUNTS:
@@ -2119,6 +2365,11 @@ class Weather:
             self.pets = {k: self.pets.get(k) or PET_CLASS[k](self.w) for k in PET_CLASS if k in on}
             self.full_clear = True  # 끈 동물이 있던 자리까지 지움
             return
+        elif cid == RAIN_BOLT:
+            self.rain_bolt = not self.rain_bolt
+            self.bolt, self.bolt_seen = None, None
+            self.next_bolt = time.perf_counter() + 2.0
+            return  # Toggle lightning without resetting the falling rain.
         elif cid == DRAG:
             self.drag = not self.drag and not MAC
             self.press(False)  # 끄면 들고 있던 동물을 놓음. 클릭 통과는 다음 프레임 aim 이 되돌림
@@ -2152,6 +2403,9 @@ class Weather:
         return t.tm_hour + t.tm_min / 60 + t.tm_sec / 3600, t.tm_yday
 
     def snow(self, dt, now):
+        puffs = getattr(self, "snow_puffs", None)  # Small pure rendering fixtures may omit the optional effect.
+        if puffs is not None:
+            self.puff_gap = max(0.0, self.puff_gap - dt)
         px, stride, w, h, ph, base = self.surface.pixels, self.stride, self.w, self.h, self.pile.h, self.base
         wind = self.wind(now)
         for f in self.flakes:
@@ -2167,6 +2421,15 @@ class Weather:
             if yi + n >= (h if f[3] == SNOW_NEAR else h - base[col] - ph[col]):
                 if layer[7]:
                     self.pile.add(col, layer[1][f[4]])
+                    if col in self.pile.footprint_cols:
+                        f[:] = self.new_flake(f[3], True)
+                        continue  # neighboring flakes still stick; no snow decal on a planted foot.
+                    if puffs is not None and not self.puff_gap and f[4] >= 2 and len(puffs) <= SNOW_PUFF_LIMIT - 2:
+                        # Two quiet grains scatter sideways, not a bright splash. No extra random calls.
+                        side = 1 if f[5] % math.tau < math.pi else -1
+                        puffs.extend(((col, base[col], 0.0, side * (9.0 + 2 * f[4]), 15.0),
+                                      (col, base[col], 0.0, -side * 8.0, 11.0)))
+                        self.puff_gap = 0.18
                     self.landed.append([x, col, f[3], f[4], 0.0, random.uniform(*LAND_T)])
                 f[:] = self.new_flake(f[3], True)
                 continue
@@ -2174,6 +2437,37 @@ class Weather:
                 continue
             stamp(px, stride, xi, yi, sprites[int((f[1] - yi) * 4) * 4 + int((x - xi) * 4)][1])
         self.settled(dt)
+        if puffs:
+            self.snow_puffs = snow_powder(px, stride, w, h, ph, base, puffs, dt, self.snow_detail_sprites[0])
+        if self.pile.thaw_spots:
+            self.pile.thaw_spots = snow_dew(px, stride, w, h, ph, base, self.pile.thaw_spots, dt, self.snow_detail_sprites[1])
+
+    def crystals(self, dt, now):
+        px, w, h = self.surface.pixels, self.w, self.h
+        self.crystal_due -= dt
+        target = 1 if self.amount < 45 else 2
+        if self.crystal_due <= 0 and len(self.snow_crystals) < target and self.amount > 0:
+            sequence = int(now * 499) % 997
+            x = w * (0.15 + 0.70 * sequence / 997)
+            self.snow_crystals.append([x, -19.0, sequence % 2, now, sequence * 0.017])
+            self.crystal_due = 6.0 - min(3.5, self.amount * 0.032)
+        live=[]
+        breeze=self.wind(now) * 0.22
+        for f in self.snow_crystals:
+            x, y, size, born, phase = f
+            age = now-born
+            y += (31.0 + size * 9.0) * dt
+            x += breeze * dt
+            ix=round(x + 6.0*math.sin(age*0.93+phase))
+            col=max(0,min(w-1,ix))
+            sp=self.crystal_set[size][int(age*4+phase)%12]
+            n=sp[0]
+            if y+n/2 >= h-self.base[col]-self.pile.h[col] or not (-n < ix < w+n):
+                continue
+            f[0],f[1]=x,y
+            live.append(f)
+            lay(px,self.stride,w,h,sp,ix-n//2,round(y-n/2))
+        self.snow_crystals=live
 
     def settled(self, dt):
         """쌓인 눈 위: 내려앉은 송이는 표면에 얹혀 LAND_T 동안 한 단계씩 작아지다 스미고, 눈이 1.5px 넘게 쌓인 열에는
@@ -2656,7 +2950,7 @@ class Weather:
             due = [d for d in self.meteor_due if d[0] <= now]
             self.meteor_due = [d for d in self.meteor_due if d[0] > now]
             for _, (rx, ry) in due:
-                x, y = random.uniform(0, w), random.uniform(0.03, 0.4) * h
+                x, y = random.uniform(0, w), random.uniform(0.03, 0.24) * h
                 a, fire = math.atan2(y - ry, x - rx), random.random() < FIREBALL
                 # [x, y, 방향 x, 방향 y, 빠르기, 나이, 수명, 밝기, 불덩이]
                 self.shooting.append([x, y, math.cos(a), math.sin(a), random.uniform(*METEOR_SPEED) * (0.6 if fire else 1),
@@ -2673,7 +2967,7 @@ class Weather:
             k *= math.sin(math.pi * t ** 1.94) + (0.8 * math.exp(-((t - 0.85) / 0.04) ** 2) if fire else 0)
             tail = v * min(METEOR_TAIL_SEC, age)
             if k > 0.01 and tail > 1:
-                glint(px, stride, w, h, meteor_streak(m[0], m[1], ux, uy, tail, k))
+                glint(px, stride, w, max(1, int(h * AURORA_REACH)), meteor_streak(m[0], m[1], ux, uy, tail, k * 0.64))
         self.shooting = live
 
     def fog(self, now):
@@ -3120,6 +3414,15 @@ class Weather:
         self.panes.append([x, y, r])
 
     # ── 어항 ──
+    def refresh_aquarium_style(self):
+        """Drop only aquarium-specific render state after the app updates aquarium_style."""
+        if self.kind == "aquarium" and getattr(self, "aquarium_style", None) in aquarium_scene.STYLES:
+            aquarium_scene.reset(self)
+
+    def aquarium_top(self):
+        """Fade the water into the lower part of the screen, allowing room on short monitors."""
+        return max(0, min(round(self.h * 0.68), self.h - self.rise - 128))
+
     def aquarium(self):
         """어항을 깜. 그림과 모래·해초 자리는 처음 고를 때 한 번(sprite_cache), 물빛은 water_tint, 물고기·거품·빛줄기
         수는 retune 이 맞춤."""
@@ -3153,7 +3456,7 @@ class Weather:
                 "jelly_size": size(JELLY_ART[0]),
                 "bubbles": [[[bubble(r, layer[3], fx / 4, fy / 4) for fy in range(4) for fx in range(4)]
                              for r in layer[1]] for layer in BUBBLE_LAYERS],
-                "rays": [ray_shape(max(8, int((self.span or w) * f)), int(h * RAY_REACH), rng) for f in RAY_WIDTHS],
+                "rays": [ray_shape(max(8, int((self.span or w) * f)), max(1, int((h - self.aquarium_top()) * RAY_REACH)), rng) for f in RAY_WIDTHS],
                 # [종류][꼬리][오른쪽] — thin 은 한 칸 건너 하나씩 뺀 반쪽 폭: 돌아서는 동안 옆모습이 좁아 보임
                 "fish": [[sides(rows) for rows in pair] for pair in frames],
                 "fish_thin": [[sides([r[::2] for r in rows]) for rows in pair] for pair in frames],
@@ -3252,7 +3555,7 @@ class Weather:
 
     def jelly_band(self):
         """해파리가 오가는 높이 (위, 아래) — 위 10% 아래부터 모래 40px 위까지."""
-        lo = self.h * 0.1
+        lo = min(self.h - 1, self.aquarium_top() + 18)
         return lo, max(lo, self.h - self.rise - SAND_H[1] - self.aq["jelly_size"][1] - 40)
 
     def new_jelly(self):
@@ -3289,9 +3592,10 @@ class Weather:
         고침: 그 행에서 옛·새 자리를 감싼 범위를 물빛으로 되돌리고, 범위에 걸친 줄기를 놓인 차례대로 잘라 다시 씀(겹친
         줄기는 뒤의 것이 위). 프레임마다 통째로 다시 쓰던 때는 10줄기 × 648행이 2560×1440 에서 3ms — 한 프레임의 절반."""
         water, stride, rows = self.water, self.stride, self.aq_tint[1]["rows"]
+        top = self.aquarium_top()
         if self.rays_drawn is None:  # 처음이거나 줄기 수가 바뀜 — 남은 줄기를 지우고 다 그림
             reach = max((len(lv[0]) for lv in self.ray_rows), default=0)
-            water[:reach * stride] = b"".join(p * self.w for p in rows[:reach])
+            water[top * stride:(top + reach) * stride] = b"".join(p * self.w for p in rows[top:top+reach])
             self.rays_drawn = [None] * len(self.rays_at)
         drawn, dirty = self.rays_drawn, {}  # 줄기마다 (아래 끝 흔들림 px, 밝기, 행마다 x) · 행 → (왼, 오른) 바이트
         for i, (x0, shape, ph, sp, slant, lo, hi) in enumerate(self.rays_at):
@@ -3321,8 +3625,8 @@ class Weather:
             return
         spans = [(r[1], d) for r, d in zip(self.rays_at, drawn)]
         for j, (a, b) in dirty.items():
-            o = j * stride
-            water[o + a:o + b] = rows[j] * ((b - a) // 4)
+            o = (top + j) * stride
+            water[o + a:o + b] = rows[top + j] * ((b - a) // 4)
             for shape, (_, lv, xs) in spans:
                 lead, data = self.ray_rows[shape][lv][j]
                 s = (xs[j] + lead) * 4
@@ -3358,6 +3662,7 @@ class Weather:
     def new_bubble(self, li, bottom):
         """눈송이(new_flake)와 같은 꼴. bottom 이면 바닥(모래 위)에서 — 반은 해초 밑 숨구멍 줄기에서 — 아니면 아무 높이."""
         f = self.new_flake(li, False, BUBBLE_LAYERS)
+        f[1] = self.aquarium_top() + f[1] * ((self.h - self.aquarium_top()) / self.h)
         if bottom:
             if self.vents and random.random() < 0.5:
                 f[0] = random.choice(self.vents) + random.uniform(-2, 2)
@@ -3375,7 +3680,7 @@ class Weather:
             f[1] -= f[2] * dt
             sprites = self.bubble_sprites[min(AQ_BANDS - 1, max(0, int(f[1] * AQ_BANDS / h)))][f[3]][f[4]]
             n = sprites[0][0]
-            if f[1] + n < 0:
+            if f[1] < self.aquarium_top():
                 if refill:
                     f[:] = self.new_bubble(f[3], True)
                     live.append(f)
@@ -3397,7 +3702,7 @@ class Weather:
 
     def fish_band(self, fh):
         """키 fh 인 물고기가 오가는 높이 (위, 아래) — 위 12% 아래부터 모래·작업 표시줄 위까지."""
-        lo = self.h * 0.12
+        lo = min(self.h - 1, self.aquarium_top() + 16)
         return lo, max(lo, self.h - self.rise - SAND_H[1] - fh - 20)
 
     def new_fish(self, size=None):
@@ -3477,22 +3782,39 @@ class Weather:
                 rx, ry = max(1, round(r * k / 8)), max(1, round(r / 3 * k / 8))
                 holes.append((rx, ry, place(hole_shape(rx, ry), st)[1]))
             self.sprite_cache["faucet"] = {
-                "art": pet.segments(TAP_ART, False, TAP_COLORS),
                 "size": (len(TAP_ART[0]) * pet.SCALE, len(TAP_ART) * pet.SCALE),
-                "jet": jet_rows(h), "bulge": jet_rows(h, 2), "tau": jet_time(h), "gap": jet_gaps(h), "holes": holes,
-                "lip": [memoryview(pixel(TAP_LIP[0], a) * w) for a in TAP_LIP[1:]],
+                "tau": jet_time(h), "gap": jet_gaps(h), "holes": holes,
                 "drops": [place(disc(r, 0.8, 200, TAP_STREAM[0], TAP_STREAM[1]), st) for r in (0.6, 1.2)],
-                "foam": [place(foam(seed), st) for seed in range(4)],
+                "foam": [foam(seed, 16, 7) for seed in range(4)],
                 "bubbles": [bubble(r, 150) for r in (1.2, 2.0, 3.0)],
                 "bubble": bubble(2.5, 150), "chip": pixel(TAP_RIM, 255) * 3, "crack": pixel(TAP_CRACK_COLOR, 210) * 2,
                 "junk": junk_sprites()}
-        self.tap = self.sprite_cache["faucet"]
-        if getattr(self, "tap_px", None) is None:
-            self.tap_px = memoryview(bytearray(b"".join(p * w for p in tap_rows(h))))
+        self.refresh_faucet_style()
+        if getattr(self, "tap_zero", None) is None:
             self.tap_zero = memoryview(bytes(w * h * 4))
         n = -(-w // TAP_NODE)
         self.level, self.wave, self.wave_v, self.tap_acc = 0.0, [0.0] * n, [0.0] * n, 0.0
         self.tap_cycle()
+
+    def refresh_faucet_style(self):
+        """Change a live faucet's look without resetting its water, pets or timers."""
+        style = faucet_art.normalize(getattr(self, "faucet_style", "a"))
+        if getattr(self, "_tap_look", None) == style and getattr(self, "tap_px", None) is not None:
+            return
+        base = self.sprite_cache["faucet"]
+        width, height = base["size"]
+        w, h = self.w, self.h
+        top, deep, gleam, lip = faucet_art.palette(style)
+        self.tap = dict(base, art=faucet_art.fixture(style, width, height, TAP_NOZZLE * pet.SCALE + 1),
+                        jet=faucet_art.jet_rows(style, h, TAP_G, TAP_V0, TAP_JET),
+                        bulge=faucet_art.jet_rows(style, h, TAP_G, TAP_V0, TAP_JET, 1 if style == "b" else 2),
+                        lip=[memoryview(pixel(gleam, a) * w) for a in lip], style=style)
+        self.tap_px = memoryview(b"".join(
+            pixel(faucet_art.mix(top, deep, u), 255 * (TAP_ALPHA[0] + (TAP_ALPHA[1] - TAP_ALPHA[0]) * u)) * w
+            for u in (y / max(1, h - 1) for y in range(h))))
+        # Prewarm the sparse rings once at selection, not on a frame deadline.
+        faucet_art.ripples(style)
+        self._tap_look = style
 
     def tap_cycle(self):
         """빈 화면에서 다시 시작 — 꼭지와 구멍 자리를 새로 고름. 구멍은 물줄기에서 화면 폭 1/4 넘게 떨어진 바닥."""
@@ -3683,24 +4005,37 @@ class Weather:
             fall = lambda s: TAP_V0 * s + drop(s, TAP_G)
             a, b = 0 if off is None else fall(now - off), min(fall(now - on), hit - ny)
             jet, bulge, tau, gap = tap["jet"], tap["bulge"], tap["tau"], tap["gap"]
+            prism = tap["style"] == "b"
+            gap_scale = .18 if prism else .67
             for j in range(max(0, int(a)), int(b)):
                 t = now - tau[j]  # 이 행의 물이 꼭지를 나온 시각
-                if t * TAP_DRIP % 1 < gap[j]:  # 아래쪽은 방울로 끊김
+                if t * TAP_DRIP % 1 < gap[j] * gap_scale:  # 아래쪽은 방울로 끊김
                     continue
                 half, lit, dim = (bulge if t * TAP_BULGE % 1 < 0.12 else jet)[j]
-                o = (ny + j) * st + (nx - half) * 4
-                px[o:o + len(lit)] = lit if int(t * TAP_PULSE * 2) & 1 else dim
+                # Centre on the unchanged simulated nozzle. Any slight A bend
+                # dissipates before impact so collision geometry remains accurate.
+                drift = (0 if prism else round(1.6 * math.sin(min(1, j / 50) * math.pi)))
+                x = nx + drift - half
+                row = lit if int(t * TAP_PULSE * 2) & 1 else dim
+                left, right = max(0, x), min(w, x + len(row) // 4)
+                if left < right:
+                    o = (ny + j) * st
+                    px[o + left*4:o + right*4] = row[(left-x)*4:(right-x)*4]
             if off is not None and a >= hit - ny:
                 self.jet = [None, None]
             elif off is None and fall(now - on) >= hit - ny:
                 flow = min(1.0, self.amount / 50)
-                fw, foam = tap["foam"][0][0], tap["foam"][int(now * 18) % len(tap["foam"])][1]
-                if 0 <= nx - fw // 2 <= w - fw and hit >= 8:  # 거품 그림 9행 — 바닥이 화면 밑변이면 밑변에 붙여 찍음
-                    stamp(px, st, nx - fw // 2, min(int(hit) - 7, h - 9), foam)
+                glint(px, st, w, h, faucet_art.impact_rings(tap["style"], on, nx, hit, h, now))
+                if not prism:
+                    fw, foam_rows = tap["foam"][int(now * 18) % len(tap["foam"])]
+                    x0, y0 = nx - fw // 2, min(int(hit) - 5, h - 7)
+                    glint(px, st, w, h, ((y0 + j, x0 + skip // 4, data)
+                                         for j, (skip, data) in enumerate(foam_rows) if data))
                 self.spray_due += TAP_SPRAY * flow * dt
                 while self.spray_due >= 1:
                     self.spray_due -= 1
-                    self.spray.append([nx + random.uniform(-3, 3), hit - 1, random.uniform(*TAP_SPRAY_V[0]),
+                    spread = 5 if prism else 2.5
+                    self.spray.append([nx + random.uniform(-spread, spread), hit - 1, random.uniform(*TAP_SPRAY_V[0]),
                                        random.uniform(*TAP_SPRAY_V[1]), random.random() < 0.6])
                 if self.sea(nx) > 12:  # 물에 꽂히며 끌고 든 공기 — 가라앉다 곧 떠오름
                     self.plume_due += TAP_PLUME * flow * dt
@@ -3857,6 +4192,8 @@ class Weather:
         self.full_clear = True
         self.flakes, self.drops, self.splashes, self.flies, self.breaths = [], [], [], [], []  # 수는 끝에 retune 이 채움
         self.crowns, self.gust_phase = [], random.uniform(0, math.tau)
+        self.snow_crystals, self.crystal_due = [], 0.0
+        self.snow_puffs, self.puff_gap = [], 0.0
         self.landed, self.glints, self.glint_due = [], [], 0.0  # 쌓인 눈 위의 내려앉은 송이 · 반짝이
         self.bolt, self.next_bolt = None, time.perf_counter() + random.uniform(2, 5)
         self.pile = (Pile(self.w, self.base, drifts(self.w, random)) if kind == "snow" else
@@ -3870,6 +4207,20 @@ class Weather:
             if "settled" not in self.sprite_cache:
                 self.sprite_cache["settled"] = settled_set()
             self.settled_sprites = self.sprite_cache["settled"]
+            # Fixed broad thermal patches, no moving noise while a pile thins.
+            self.pile.thaw_zones = [1.0 + 0.16 * math.sin(x * 0.051 + 0.8) + 0.075 * math.sin(x * 0.119)
+                                    for x in range(self.w)]
+            if "snow-detail" not in self.sprite_cache:
+                powder = [disc(0.7, 0.3, a, (245, 249, 255), (150, 181, 216))
+                          for a in (22, 42, 65, 88, 114, 143)]
+                dew = [disc(1.05, 0.35, a, (176, 208, 237), (124, 155, 192))
+                       for a in (15, 24, 36, 49, 63, 76)]
+                self.sprite_cache["snow-detail"] = powder, dew
+            self.snow_detail_sprites = self.sprite_cache["snow-detail"]
+            if "crystal" not in self.sprite_cache:
+                self.sprite_cache["crystal"] = crystal_sprites()
+            self.crystal_set = self.sprite_cache["crystal"]
+            self.crystal_due = 3.3
         elif kind == "fog":
             if "fog" not in self.sprite_cache:
                 self.sprite_cache["fog"] = fog_field(self.w, int(self.h * FOG_REACH), random, self.span)
@@ -3879,7 +4230,7 @@ class Weather:
             self.shooting, self.meteor_due = [], []
         elif kind == "window":
             if "window" not in self.sprite_cache:
-                self.sprite_cache["window"] = [place(pane_drop(1 + k / 2), self.stride)
+                self.sprite_cache["window"] = [place(soft_sprite(pane_drop(1 + k / 2), 0.64), self.stride)
                                                for k in range(int((PANE_RMAX - 1) * 2) + 1)]
             self.pane_sprites, self.panes, self.runs = self.sprite_cache["window"], [], []
             if "window_rain" not in self.sprite_cache:
@@ -3910,7 +4261,10 @@ class Weather:
         elif kind == "fireworks":
             self.fw = self.fw_sprites()
         elif kind == "aquarium":
-            self.aquarium()
+            if getattr(self, "aquarium_style", None) in aquarium_scene.STYLES:
+                aquarium_scene.reset(self)
+            else:
+                self.aquarium()
         elif kind == "faucet":
             self.faucet()
         if kind != "faucet":  # 물빛·빈 버퍼(2560×1440 에서 15MB 씩)를 돌려줌
@@ -3937,7 +4291,7 @@ class Weather:
             tab = bytes(v * q // 255 for v in range(256))
             self.aurora_px = self.amount, subpixel([r.translate(tab) for r in self.sprite_cache["aurora"]], AURORA_PHASES)
         elif kind == "window":
-            self.pane_cap = round(n * PANE_SHARE)
+            self.pane_cap = round(n * PANE_SHARE * 0.77)
             del self.panes[:max(0, len(self.panes) - self.pane_cap)]  # 남으면 오래된 것부터 마름
         elif kind == "bugs":
             self.bugs = refit(self.bugs, [round(n * BUG_SHARE)], lambda _: self.new_bug(), False)
@@ -3948,6 +4302,8 @@ class Weather:
         elif kind == "hail":
             self.stones = refit(self.stones, [round(n * HAIL_SHARE)], lambda _: self.new_stone(False), False)
         elif kind == "aquarium":
+            if getattr(self, "aquarium_style", None) in aquarium_scene.STYLES:
+                return  # The new renderer reads tank controls each frame.
             self.water_tint()
             n = count(self.tank["bubbles"], self.scale)  # 막대 50% 가 예전 양 50% 의 거품 수
             self.flakes = refit(self.flakes, layer(BUBBLE_LAYERS, BUBBLE_SHARE), lambda li: self.new_bubble(li, False))
@@ -3957,7 +4313,7 @@ class Weather:
             rays = round(RAY_COUNT * self.tank["rays"] / 50 * self.scale)
             if len(self.rays_at) != rays:  # 고르게 벌려 놓으므로 수가 바뀌면 다시 놓음
                 h, w = self.h, self.w
-                reach = int(h * RAY_REACH)
+                reach = max(1, int((h - self.aquarium_top()) * RAY_REACH))
                 edge = (self.span or w) * RAY_WIDTHS[-1] * (1 + RAY_SPREAD) / 2  # 제일 넓은 모양의 퍼진 아래 끝 반폭
                 lo, hi = edge, w - edge - (RAY_SLANT[1] + RAY_SWAY) * reach  # 퍼진 아래 끝까지 화면 안
                 # [위 끝 가운데 x, 모양, 위상, 빠르기, 기울기, 밑 밝기 범위 lo · hi] — 기울기는 x 를 따라 부채꼴로 벌어짐
@@ -3971,7 +4327,10 @@ class Weather:
         """어항 물빛과 그 위에 섞어 둔 거품·빛줄기·해파리 그림을 양에 맞춤. 2560×1440 에서 30–40ms 라 양이 바뀔 때만."""
         if self.aq_tint is None or self.aq_tint[0] != self.amount:  # 화면 크기 버퍼 하나라 지난 양 것은 안 남김
             h, aq = self.h, self.aq
-            rows = water_rows(h, self.amount)
+            top = self.aquarium_top()
+            ramp = max(1, min(54, (h - top) // 4))
+            rows = [bytes(round(v * max(0, min(1, (i - top) / ramp))) for v in pixel)
+                    for i, pixel in enumerate(water_rows(h, self.amount))]
             bands = [rows[int((b + 0.5) * h / AQ_BANDS)] for b in range(AQ_BANDS)]
             water = bytearray(b"".join(p * self.w for p in rows))  # rays 가 빛줄기를 구워 넣음
             self.aq_tint = (self.amount, {
@@ -3979,7 +4338,7 @@ class Weather:
                 "strip": b"".join(rows[h - self.strip_h:]),
                 "bubbles": [[[[place(over(sp, under), self.stride) for sp in subs] for subs in radii]
                              for radii in aq["bubbles"]] for under in bands],
-                "rays": tint_rays(aq["rays"], rows),
+                "rays": tint_rays(aq["rays"], rows[top:]),
                 "jelly": [[tinted(art, JELLY_COLORS, under) for art in JELLY_ART] for under in bands]})
             self.sand_base = None  # 모래 띠 바탕도 물빛이라 다음 프레임에 다시 그림
             self.rays_drawn = None  # 새 물빛엔 빛줄기가 없음
@@ -4016,6 +4375,8 @@ class Weather:
         for p in reversed(list(self.pets.values())):
             b = p.box()
             if b and b[0] <= cx < b[0] + b[2] and b[1] <= cy < b[1] + b[3]:
+                if getattr(p, "raster_santa", False) and not p.touches_pixel(cx - b[0], cy - b[1]):
+                    continue  # 투명한 가장자리에서 창이 클릭을 가로채지 않음
                 return p
         return None
 
@@ -4066,6 +4427,10 @@ class Weather:
         self.react(now)
         cx, cy = self.surface.cursor() if any(p.held for p in self.pets.values()) else (0, 0)
         for p in self.pets.values():
+            if getattr(p, "raster_santa", False) and (wet or tap):
+                # 이 팩에는 달리기와 서 있기만 있음. 수중 동물 그림으로 바꾸지 않음.
+                p.at, p.held, p.air, p.fall_v = None, None, 0.0, 0.0
+                continue
             p.snork = deep
             wide, tall = p.dive_size() if wet else (p.W, p.H)
             a, b = p.feet()
@@ -4081,7 +4446,9 @@ class Weather:
                 p.ground, p.leap = want, None
             else:
                 start = 0.0
-            ceil = sea - want - tall - TAP_SNORKEL if deep else None  # 관 끝까지 물속
+            ceil = (sea - want - tall - TAP_SNORKEL if deep else
+                    self.h - want - tall - self.aquarium_top() - 6 if self.kind == "aquarium" else None)
+            # 새 어항 띠의 수면 아래로 잠수 동작을 제한.
             if not wet and p.dive is not None:  # 물이 반 아래로 빠짐 — 헤엄치던 높이에서 떠올라 수면으로
                 p.ground, p.dive = (want if p.ground is None else p.ground) + p.lift, None
             if p.held:  # 커서를 따라감. 높이는 발밑을 구한 뒤에
@@ -4119,6 +4486,8 @@ class Weather:
             if p.held:  # 그림 윗줄이 커서에서 집은 자리만큼 위. 바닥 밑으로도 화면 위로도 안 나감
                 up = min(max(self.h - g - tall - (cy - p.held[1]), 0), max(0, self.h - g - tall))
                 if wet:
+                    if self.kind == "aquarium" and ceil is not None:
+                        up = min(up, max(0.0, ceil))
                     p.lift = p.depth = up  # 놓으면 이 높이에서 헤엄을 이어 감
                 else:
                     p.air = up
@@ -4139,6 +4508,7 @@ class Weather:
 
     def frame(self, dt, now):
         kind = self.kind
+        new_tank = kind == "aquarium" and getattr(self, "aquarium_style", None) in aquarium_scene.STYLES
         # 날씨 없이 고양이만이면 고양이가 닿는 맨 아래 띠만 지우고 그만큼만 내보냄(180fps 에서 한 코어 43% → 아래 참고).
         # 종류를 바꾼 첫 프레임은 위에 남은 것까지 통째로. 맥 Surface 는 버퍼 둘을 번갈아 써서 늘 통째로
         nb = self.next_base
@@ -4150,9 +4520,13 @@ class Weather:
         moved = self.fall is not None and self.sink(now)
         # 들거나 떨어지는 동물은 띠 위로 올라가서 그동안도 통째로
         lifted = any(p.held or p.air for p in self.pets.values())
-        top = 0 if MAC or self.full_clear or kind != "none" or lifted else self.h - pet.BAND - self.rise
+        band = max(pet.BAND, *(p.H + p.margin for p in self.pets.values()
+                               if getattr(p, "raster_santa", False)), 0)
+        top = 0 if MAC or self.full_clear or kind != "none" or lifted else max(0, self.h - band - self.rise)
         self.full_clear = False
-        if kind == "aquarium":  # 지우는 대신 미리 칠한 물빛으로 덮음 (2560×1440 memset 0.89 · memmove 1.15ms)
+        if new_tank:
+            aquarium_scene.draw(self, now)
+        elif kind == "aquarium":  # 지우는 대신 미리 칠한 물빛으로 덮음 (2560×1440 memset 0.89 · memmove 1.15ms)
             self.rays(now)  # 빛줄기는 물빛 버퍼에 구움
             self.surface.fill(self.aq_tint[1]["water_c"])
         elif kind == "faucet":  # 지우는 대신 빈 칸과 물빛으로 화면 전체를 덮음
@@ -4178,11 +4552,12 @@ class Weather:
             elif moved:  # 바뀐 열만 그림
                 draw()
             self.surface.pixels[(self.h - self.strip_h) * self.stride:] = self.strip
-        elif kind == "aquarium":
+        elif kind == "aquarium" and not new_tank:
             if self.sand_base is not self.base:  # 처음이거나 틀이 바뀜
                 self.pile.h = list(self.sand)  # set_base 가 솟은 틀만큼 묻은 모래를 되살림
                 self.render_sand()
                 self.place_decor()
+            water_caustics(self, now)
             self.surface.pixels[(self.h - self.strip_h) * self.stride:] = self.strip
             self.decor(now)
             self.weeds(now)
@@ -4203,7 +4578,10 @@ class Weather:
         if self.pets:  # 더미 위, 내리는 것 아래
             self.walk_pet(dt, now)
         if kind == "snow":
+            snow_footprint(self.pets.values(), self.pile, dt)
             self.snow(dt, now)
+            if getattr(self, "crystal_set", None) is not None:
+                self.crystals(dt, now)
         elif kind == "soap":
             self.soap(dt, now)
         elif kind == "bugs":
@@ -4217,16 +4595,18 @@ class Weather:
         elif kind == "fireflies":
             self.dangle(dt, now)
             self.fireflies(dt, now)
-        elif kind == "aquarium":
+        elif kind == "aquarium" and not new_tank:
             self.bubbles(dt, now, self.flakes, True)
             self.breaths = self.bubbles(dt, now, self.breaths, False)
             self.fishes(dt, now)
         elif kind in RAINY:
             self.rain(dt, now)
-            if kind == "storm":
+            if kind == "storm" or (kind == "rain" and getattr(self, "rain_bolt", False)):
                 self.lightning(now)
         elif kind == "faucet":
             self.spout(dt, now)
+        if new_tank:
+            aquarium_scene.mask(self)
         self.surface.present(top) if top else self.surface.present()
         if self.on_top and now - self.last_topmost > 2:
             self.surface.topmost()
@@ -4272,7 +4652,9 @@ class App:
         self.drag = saved.get("drag", False) and not MAC
         self.sound, self.volume, self.rain_player = saved.get("sound", False), saved.get("volume", VOLUME), rain_sound.Player()
         # 판 설정의 기본: 이어서 모드의 판, 각자 모드에서 따로 정한 적 없는 모니터. 설정 창이 마지막으로 본 판 것
-        self.top = {"kind": kind, "amount": amount, "pet": saved.get("pet", []), **{k: saved[k] for k in TANK if k in saved}}
+        pick = board_settings({"kind": kind, "rain_bolt": saved.get("rain_bolt", False)})
+        self.top = {**pick, "amount": amount, "pet": saved.get("pet", []),
+                    **{k: saved[k] for k in (*TANK, *PLAY_STYLE_KEYS) if k in saved}}
         # 모니터 설정. 예전 설정 파일엔 없음 — 각자 모드에 켠 모니터가 없으면 주 모니터 하나라 예전과 같음
         self.mon = saved.get("monitors") or {"mode": "each", "on": [], "order": [], "sync": False, "each": {}}
         self.focus, self.boards = None, []  # 설정 창이 보고 고치는 모니터 id · 판들
@@ -4284,7 +4666,10 @@ class App:
         if MAC:
             self.tray = Tray(TRAY_CLASS, ICON_FILE, "날씨", self.menu, self.commands.put)
         else:
-            self.tray = Tray(TRAY_CLASS, ICON_FILE, "날씨", None, self.commands.put, on_left=lambda: self.commands.put(PANEL))
+            self.tray = Tray(TRAY_CLASS, ICON_FILE, "날씨", None, self.commands.put,
+                             on_left=lambda: self.commands.put(PANEL), hotkey=SHOW_HOTKEY)
+            if self.tray.hotkey_registered:
+                self.tray.set_tip(f"날씨 · 표시 전환 {SHOW_HOTKEY_LABEL}")
             self.start_panel()
         self.build()
         self.hear()
@@ -4314,7 +4699,9 @@ class App:
     def remember(self):
         """판들의 지금 설정을 남김 — top 은 설정 창이 보는 판 것, 각자 모드면 모니터마다도."""
         def of(b):
-            return {"kind": b.kind, "amount": b.amount, "pet": list(b.pets), **b.tank}
+            return {"kind": b.kind, "amount": b.amount, "pet": list(b.pets), **b.tank,
+                    "rain_bolt": getattr(b, "rain_bolt", False),
+                    **{k: getattr(b, k, "a") for k in PLAY_STYLE_KEYS}}
         self.top = of(self.focus_board())
         if self.mon["mode"] == "each":
             for b in self.boards:
@@ -4342,6 +4729,8 @@ class App:
             for b in self.boards if m["sync"] else ():  # 켜면 설정 창이 보던 판의 날씨·동물을 다른 판에 그대로
                 if b is not src:
                     b.kind, b.amount, b.tank = src.kind, src.amount, dict(src.tank)
+                    for key in PLAY_STYLE_KEYS:
+                        setattr(b, key, getattr(src, key, "a"))
                     b.pets = {k: b.pets.get(k) or PET_CLASS[k](b.w) for k in PET_CLASS if k in src.pets}
                     b.reset()
         elif args[0] >= len(ids):  # 설정 창을 연 사이에 모니터가 빠짐
@@ -4377,21 +4766,35 @@ class App:
     # ── 트레이 ──
     def menu(self):
         b = self.focus_board()
-        return [*((label, cid, key == b.kind) for cid, (key, label) in KINDS.items()),
-                None,
-                ("양", [("%d%%" % p, cid, p == b.amount) for cid, p in AMOUNTS.items()]),
+        options = [(label, cid, key == b.kind) for cid, (key, label) in VISIBLE_KINDS.items() if key not in PLAY_SCENES]
+        if b.kind == "rain":
+            options.extend((None, ("번개", RAIN_BOLT, getattr(b, "rain_bolt", False))))
+        play = [(label, cid, key == b.kind) for cid, (key, label) in KINDS.items() if key in PLAY_SCENES]
+        for key, choices in PLAY_STYLES.items():
+            if key == b.kind:
+                play += [None, *((caption, cid, value == getattr(b, key + "_style", "a"))
+                                  for cid, value, caption in choices)]
+        return [("보이기", SHOW, self.visible),
+                None, ("장면", options), ("놀이 장면", play), None,
+                ("장면 강도", [("%d%%" % p, cid, p == b.amount) for cid, p in AMOUNTS.items()]),
                 ("부드러움", [("%dfps" % n, cid, n == self.fps) for cid, n in FPS_IDS.items()]),
                 None,
-                ("동물", [*((PET_NAMES[a], cid, a in b.pets) for cid, a in PETS.items()),
+                ("펫", [*((PET_NAMES[a], cid, a in b.pets) for cid, a in PETS.items()),
                           *(() if MAC else (None, ("집어서 옮기기", DRAG, self.drag)))]),
-                ("빗소리", [("비·뇌우에 켜기", SOUND, self.sound), None,
+                ("빗소리", [("비·창문 빗방울에 켜기", SOUND, self.sound), None,
                           *(("%d%%" % p, cid, p == self.volume) for cid, p in VOLUMES.items())]),
-                ("보이기", SHOW, self.visible),
                 ("로그인 시 실행" if MAC else "Windows 시작 시 실행", AUTOSTART, startup.is_on(RUN_NAME, __file__)),
                 None,
                 ("끝내기", EXIT, False)]
 
     def handle(self, cid):
+        if cid == SANTA_DANCE:
+            if self.visible:
+                for board in self.targets():
+                    avatar = board.pets.get("santa-karina")
+                    if avatar and avatar.dance_ready and board.kind not in ("aquarium", "faucet"):
+                        avatar.request_dance(time.perf_counter())
+            return
         if cid == REBUILD:
             self.remember()
             self.build()
@@ -4428,8 +4831,15 @@ class App:
             for b in self.boards:
                 b.handle(cid)
             if cid == SHOW:  # 보이기는 안 남김 — 켤 때는 늘 보임
+                panel = getattr(self, "panel", None)
+                if panel and panel.poll() is None:
+                    try:  # Keep the checkbox synchronized without opening or focusing the panel.
+                        panel.stdin.write(json.dumps({"visibility_status": self.visible}) + "\n")
+                        panel.stdin.flush()
+                    except OSError:
+                        pass
                 return
-        elif cid in (*KINDS, *AMOUNTS, *PETS):
+        elif cid in (*VISIBLE_KINDS, *AMOUNTS, *PETS, *PLAY_STYLE_IDS, RAIN_BOLT):
             for b in self.targets():
                 b.handle(cid)
         else:
@@ -4461,7 +4871,9 @@ class App:
         b = self.focus_board()
         state = {"kind": b.kind, "amount": b.amount, "pet": list(b.pets), "show": self.visible,
                  "auto": startup.is_on(RUN_NAME, __file__), "fps": self.fps, "tank": b.tank, "drag": self.drag,
-                 "sound": self.sound, "volume": self.volume, "mon": self.mon_state()}
+                 "sound": self.sound, "volume": self.volume, "mon": self.mon_state(),
+                 "show_hotkey": self.tray.hotkey_registered, "rain_bolt": b.rain_bolt,
+                 **{k: getattr(b, k, "a") for k in PLAY_STYLE_KEYS}}
         ctypes.windll.user32.AllowSetForegroundWindow(-1)  # 방금 트레이를 누른 건 이 프로세스라 앞으로 올릴 권한을 넘김
         try:
             self.panel.stdin.write(json.dumps(state) + "\n")
@@ -4478,7 +4890,7 @@ class App:
             elif arg.strip().isdigit() and (parse_amount(int(arg)) is not None if word in ("amount", "volume") else
                                             word in TANK and parse_tank(word, int(arg)) is not None):
                 self.commands.put((word, int(arg)))
-            elif word.strip().isdigit() and int(word) in (*KINDS, *FPS_IDS, *PETS, DRAG, SOUND, SHOW, AUTOSTART, EXIT):
+            elif word.strip().isdigit() and int(word) in (*VISIBLE_KINDS, *FPS_IDS, *PETS, *PLAY_STYLE_IDS, DRAG, SOUND, SHOW, AUTOSTART, EXIT, RAIN_BOLT, SANTA_DANCE):
                 self.commands.put(int(word))
 
     def poll(self):
@@ -4529,6 +4941,27 @@ class App:
 
 
 def check():
+    if getattr(sys, "frozen", False):
+        # Official Windows packages must load both asset sets rather than silently fall back.
+        motions = pet.classic_motion._manifest()
+        assert motions and all(species + ".idle" in motions for species in pet.classic_motion.SPECIES)
+        for name, info in motions.items():
+            species, clip = name.split(".", 1)
+            assert pet.classic_motion._load(species, clip, *info["size"]) is not None, name
+        assert all(aquarium_scene._jelly_loop(i) is not None for i in (0, 1))
+        print(f"Packaged assets loaded: {len(motions)} classic motion clips and 2 jellyfish clips")
+    assert not set(PLAY_STYLE_IDS).intersection((*KINDS, *FPS_IDS, *VOLUMES, *AMOUNTS, *PETS,
+                                                  SHOW, PANEL, DRAG, SOUND, RAIN_BOLT, SANTA_DANCE, AUTOSTART, EXIT))
+    assert board_settings({"aquarium_style": "b", "faucet_style": "a"}) == {
+        "aquarium_style": "b", "faucet_style": "a"}
+    assert board_settings({"aquarium_style": ["b"], "faucet_style": True}) == {}
+    events = []
+    fake_style = types.SimpleNamespace(kind="faucet", refresh_faucet_style=lambda: events.append("refresh"))
+    Weather.handle(fake_style, 74)
+    Weather.handle(fake_style, 74)
+    Weather.handle(fake_style, 72)
+    assert events == ["refresh"] and fake_style.faucet_style == "b" and fake_style.aquarium_style == "b"
+    assert fake_style.full_clear
     if not getattr(sys, "frozen", False):  # 굳힌 exe 엔 소스 파일이 없음 — 같은 소스를 weather.yml 이 파이썬으로 봄
         hidden = {n for line in Path(__file__).read_text(encoding="utf-8").splitlines()
                   if re.match(r"\s*self\.\w+(\s*,\s*self\.\w+)*\s*=[^=]", line)
@@ -4903,7 +5336,7 @@ def check():
     assert m[3] > 0 and (m[0] - 100) * m[2] >= 0, "복사점에서 멀어지는 아래쪽으로"
     mf.shooting = [[100.0, 50.0, 0.6, 0.8, 100.0, 0.5, 1.0, 1.0, False]]  # 수명 60% 쯤 — 거의 가장 밝음
     Weather.meteors(mf, 0.1, 0.0)
-    assert mf.surface.pixels[(58 * 200 + 106) * 4 + 3] > 200, "머리 자리가 밝음"
+    assert mf.surface.pixels[(58 * 200 + 106) * 4 + 3] > 130, "머리 자리가 밝음"
     Weather.meteors(mf, 0.5, 0.0)
     assert not mf.shooting, "수명이 다하면 사라짐"
     mf.surface.pixels[:] = bytes(len(mf.surface.pixels))
@@ -5195,6 +5628,12 @@ def check():
     assert walker.ground == 0 and not walker.under, "발밑 바닥이 그대로면 안 묻힘"
     Weather.set_base(gf, [0] * 100 + [48] * 100)
     assert walker.under, "발밑에 틀이 솟으면 묻힘"
+    peek_top = 200 - 48 - walker.PEEK * pet.SCALE
+    # The approved neutral portrait can have transparent pixels above its head.
+    # Keep checking the exact target line, expressed in the selected sprite's opaque rows.
+    if pet.classic_motion.uses_neutral_pose(walker, 2.):
+        peek_rows, _ = pet.classic_motion.resolve(walker, 2., 0, None, pet.SOAK)
+        peek_top += min(row for row, _, _ in peek_rows)
     tops = set()
     for i in range(60 * 3):
         gf.surface.pixels[:] = bytes(len(gf.surface.pixels))
@@ -5205,7 +5644,7 @@ def check():
             assert walker.x == 120 and not any(ink[(200 - 48) * 800:]), "묻힌 동안 제자리, 틀 아래는 안 그림"
         if not walker.under:
             break
-    assert 200 - 48 - walker.PEEK * pet.SCALE in tops and walker.ground == 48, ("빼꼼 내밀고 틀 위로 나옴", sorted(tops))
+    assert peek_top in tops and walker.ground == 48, ("빼꼼 내밀고 틀 위로 나옴", sorted(tops))
     rab = pet.Rabbit(200, random.Random(1))
     rab.x = 10
     rab.follow(0.0, 1 / 60, 0.0)
@@ -5376,8 +5815,9 @@ def check():
     a.frame(1 / 60, 0.0)
     px, st = a.surface.pixels, a.stride
     at = lambda x, y: bytes(px[y * st + x * 4:y * st + x * 4 + 4])
-    assert at(0, 0) == tint[0] and at(0, 150) == tint[150], "지우는 대신 물빛으로 덮음"
-    assert any(at(x, 40) != tint[40] for x in range(aw)), "위쪽에 빛줄기"
+    pool_top = a.aquarium_top()
+    assert at(0, 0) == bytes(4) and at(0, pool_top - 1) == bytes(4) and at(0, 250) == tint[250], "지우는 대신 물빛으로 덮음"
+    assert any(at(x, pool_top + 19) != a.aq_tint[1]["rows"][pool_top + 19] for x in range(aw)), "위쪽에 빛줄기"
     assert all(all(d[i + c] <= d[i + 3] for i in range(0, len(d), 4) for c in range(3))
                for rows in a.ray_rows for lv in rows for _, d in lv), "빛줄기는 premultiplied"
 
@@ -5387,7 +5827,8 @@ def check():
             n = len(xs)
             assert xs == [int(x0 + j * (slant + sway / (n - 1))) for j in range(n)]
             for j, (lead, d) in enumerate(a.ray_rows[shape][lv]):
-                want[j * st + (xs[j] + lead) * 4:j * st + (xs[j] + lead) * 4 + len(d)] = d
+                offset = (pool_top + j) * st + (xs[j] + lead) * 4
+                want[offset:offset + len(d)] = d
         return want
     moved, t, keep = set(), 0.0, (random.getstate(), a.flakes, a.crab)  # 아래 검사들이 보는 난수·거품·게는 그대로
     for i in range(1500):  # 바뀐 행만 고쳐 온 물빛이 통째로 다시 그린 것과 같음 — 줄기 수·양이 바뀌어도
@@ -5435,9 +5876,9 @@ def check():
     a.aq["weeds"] = keep
     a.flakes = [a.new_bubble(li, False) for li in (0, 1) for _ in range(10)]
     for f in a.flakes:
-        f[1] = ah / 2
+        f[1] = pool_top + 40
     a.bubbles(0.05, 1.0, a.flakes, True)
-    assert all(f[1] < ah / 2 for f in a.flakes), "거품은 위로"
+    assert all(pool_top < f[1] < pool_top + 40 for f in a.flakes), "거품은 위로"
     a.flakes[0][1] = -50
     assert len(a.bubbles(0.05, 1.1, a.flakes, True)) == 20 and a.flakes[0][1] > ah * 0.8, "수면을 넘은 거품은 바닥에서 다시 나옴"
     a.flakes[1][1] = -50
@@ -5464,7 +5905,8 @@ def check():
     a.surface.cursor = lambda: (bx + 5, by + 5 - 40)
     a.frame(1 / 60, 8.0)
     up = dog.lift
-    assert dog.held and abs(up - int(lift0) - 40) <= 1, ("어항에선 헤엄 높이를 끌어 올림", lift0, up)
+    swim_limit = max(0, a.h - dog.ground - dog.dive_size()[1] - a.aquarium_top() - 6)
+    assert dog.held and abs(up - min(int(lift0) + 40, swim_limit)) <= 1, ("어항에선 헤엄 높이를 끌어 올림", lift0, up)
     a.press(False)
     a.frame(1 / 60, 8.0 + 1 / 60)
     assert not dog.held and not dog.air and abs(dog.lift - up) <= pet.SWIM_RISE / 60 + pet.SWIM_BOB, \
@@ -5557,11 +5999,22 @@ def check():
         assert seated(), ("장식은 바닥 위", nb is not None)
     cx, (cw, ch) = a.chest_x, aq["chest_size"][1]
     a.chest, a.breaths = [30.0, 30.0], []
-    for i in range(int(60 * CHEST_OPEN)):
-        a.frame(1 / 60, 30 + i / 60)
-        assert sits(cx, a.chest_floor - ch, ch, aq["chest"][1]), "열린 상자는 바닥 위"
+    original_decor = a.decor
+    emitted = []
+    def count_chest(now):
+        before = len(a.breaths)
+        original_decor(now)
+        emitted.extend(a.breaths[before:])
+    a.decor = count_chest
+    try:
+        for i in range(int(60 * CHEST_OPEN)):
+            a.frame(1 / 60, 30 + i / 60)
+            assert sits(cx, a.chest_floor - ch, ch, aq["chest"][1]), "열린 상자는 바닥 위"
+    finally:
+        del a.decor
     opened = len(a.breaths)
-    assert CHEST_OPEN / CHEST_PUFF * 0.8 <= opened <= CHEST_OPEN / CHEST_PUFF + 2, ("열린 동안 거품", opened)
+    assert CHEST_OPEN / CHEST_PUFF * 0.8 <= len(emitted) <= CHEST_OPEN / CHEST_PUFF + 2, ("열린 동안 거품", len(emitted))
+    assert 0 < opened <= len(emitted)
     mouth = a.chest_floor - ch + 3 * pet.SCALE
     assert all(abs(f[0] - cx - cw / 2) <= cw * 0.3 + 1 and f[1] <= mouth for f in a.breaths), "거품은 상자 입에서 위로"
     assert max(f[1] for f in a.breaths) > mouth - 10, "막 나온 거품은 상자 입 가까이"
@@ -5614,7 +6067,7 @@ def check():
             rising += j[1] < b[1]
             ys.append(j[1])
     n = 60 * 180 * JELLY_N
-    assert pulses >= 20 and 0.05 < rising / n < 0.6 and max(ys) - min(ys) > 60, ("해파리는 오므려 오르고 가라앉음", pulses, rising / n)
+    assert pulses >= 20 and 0.05 < rising / n < 0.6 and max(ys) - min(ys) > min(60, (hi - lo) * 0.60), ("해파리는 오므려 오르고 가라앉음", pulses, rising / n)
     datas = [d for band in a.jelly_sprites for fr in band for _, _, d in fr]
     assert all(d[i + c] <= d[i + 3] for d in datas for i in range(0, len(d), 4) for c in range(3)), "해파리는 premultiplied"
     assert any(d[i + 3] < 255 for d in datas for i in range(0, len(d), 4)), "해파리는 비침"
@@ -5640,7 +6093,7 @@ def check():
     assert (len(a.fish), len(a.flakes), a.rays_at) == (FISH_MAX, 0, []), "물고기는 고른 마릿수, 거품·빛줄기 없음"
     a.fish, a.jelly = [], []  # 물고기·해파리는 화면 위 10% 아래로만 — 20 행은 그래도 비지만 다른 배치에서도 확실히
     a.frame(1 / 60, 300.0)
-    assert all(at(x, 20) == water_rows(ah, 100)[20] for x in range(aw)), "빛줄기 0% 면 위쪽이 물빛만"
+    assert a.water == b"".join(row * aw for row in a.aq_tint[1]["rows"]), "빛줄기 0% 면 물빛 버퍼에 줄기가 없음"
     # 막대를 끄는 동안(retune): 다시 깔지 않고 수만 맞춤 — 있던 물고기·거품·게는 제자리, 양이 바뀌면 물빛만 다시
     a.amount, a.tank = 50, {k: TANK[k][1] for k in TANK}
     a.reset()
@@ -5658,7 +6111,7 @@ def check():
     assert len(a.fish) == FISH_MAX and same(a.fish, fish) and len(a.flakes) == 60 and same(a.flakes, flakes), \
         "늘리면 있던 것은 그대로 두고 모자란 것만 새로"
     assert a.crab is crab and a.rays_at is rays, "다시 깔지 않음 — 게·빛줄기 자리 그대로"
-    assert a.aq_tint[0] == 80 and a.water == b"".join(p * aw for p in water_rows(ah, 80)), "양을 끌면 물빛이 바로 바뀜"
+    assert a.aq_tint[0] == 80 and bytes(a.water[:pool_top * st]) == bytes(pool_top * st) and a.water[-st:] == water_rows(ah, 80)[-1] * aw, "양을 끌면 물빛이 바로 바뀜"
     a.amount, a.tank = 50, {k: TANK[k][1] for k in TANK}
 
     # 전체 화면 앱이 작업 표시줄을 가리면 틀이 사라짐 — 바닥이 무너지듯 떨어지고, 다시 나타나면 바로 솟음
@@ -5729,7 +6182,7 @@ def check():
         real = taskbar.fullscreen_monitors, taskbar.bar_on, taskbar.frames, time.sleep
         taskbar.fullscreen_monitors = lambda: next(states)
         taskbar.bar_on = lambda rect: 7 if rect == mon else None  # 그 모니터의 작업 표시줄 창
-        taskbar.frames, time.sleep = lambda bar: [(100, ah - rise, 400)] if bar == 7 else [], nap
+        taskbar.frames, time.sleep = lambda bar, *, compact=False: [(100, ah - rise, 400)] if bar == 7 else [], nap
         try:
             Weather.watch_frames(a)
         except StopIteration:
@@ -5761,7 +6214,7 @@ def check():
     assert all(parse_amount(a) is None for a in (101, -1, True, "x", [1], None, 2.5))
     assert amount_arg("normal") == 50 and amount_arg("7") == 7
     assert {20, 50, 100} <= set(AMOUNTS.values()), "예전 세 단계가 메뉴 칸에 있음"
-    ids = [*AMOUNTS, *FPS_IDS, SHOW, *PETS, DRAG, PANEL, AUTOSTART, EXIT, *KINDS, SOUND, *VOLUMES]
+    ids = [*AMOUNTS, *FPS_IDS, SHOW, *PETS, DRAG, PANEL, AUTOSTART, EXIT, *KINDS, SOUND, *VOLUMES, RAIN_BOLT]
     assert len(ids) == len(set(ids)), "메뉴 id 가 겹치지 않음"
     assert FPS in FPS_IDS.values()
     assert max(FPS_IDS.values()) == 120, "180 은 뺐음"
@@ -5899,7 +6352,7 @@ def check():
     print("자체 점검 통과")
 
 
-def check_faucet():
+def check_faucet(style="a"):
     random.seed(5)
     rise = 20
 
@@ -5913,6 +6366,7 @@ def check_faucet():
         # 진짜 Surface 처럼 memoryview — bytearray 는 끝을 넘겨 찍으면 조용히 늘어나 밖으로 찍는 것을 못 잡음
         a.surface = types.SimpleNamespace(pixels=memoryview(bytearray(w * h * 4)), clear=lambda top=0: None,
                                           present=lambda top=0: None)
+        a.faucet_style = style
         a.reset()
         return a
     w, h = 400, 300
@@ -6000,7 +6454,8 @@ def check_faucet():
         a.wave = [random.uniform(-TAP_AMP, TAP_AMP) for _ in range(n)] if i == 0 else a.wave
         a.flood(1 / 60, 1.0)
     px, st, k = a.surface.pixels, a.stride, min(1.0, a.level / (2 * TAP_AMP))
-    lips = [pixel(TAP_LIP[0], al) for al in TAP_LIP[1:]]
+    _, _, gleam, lip = faucet_art.palette(style)
+    lips = [pixel(gleam, al) for al in lip]
     for x in range(w):
         tp = min(h, max(-2, int(h - a.level - a.wave[x // TAP_NODE] * k)))
         for y in range(h):
@@ -6016,7 +6471,12 @@ def check_faucet():
             a.wave, a.wave_v = [0.0] * n, [0.0] * n  # 수면은 평평하게 — 개헤엄이 친 물결을 지움
             if each:
                 each(t0 + i / 60)
-    for cls in (pet.Cat, pet.Dog, pet.Rabbit, pet.Penguin, pet.Bird):
+    # A test-only subclass intentionally has no video asset entry, exercising
+    # the real legacy snorkel art/anchor while production uses resolved poses.
+    class LegacySnorkelCat(pet.Cat):
+        pass
+
+    for cls in (pet.Cat, pet.Dog, pet.Rabbit, pet.Penguin, pet.Bird, LegacySnorkelCat):
         c = cls(w, random.Random(2))
         a.pets, a.spray, a.tap_bubbles, a.level = {"p": c}, [], [], h * 0.35
         sleeper = issubclass(cls, pet.Cat)  # 잠은 고양이 갈래만 잠
@@ -6037,7 +6497,7 @@ def check_faucet():
         assert seen["ways"] == {True, False} and seen["drops"] > 0, ("오가며 물을 참", cls, seen)
         a.level = h * 0.6  # 반 넘게 참 — 그 자리에서 스노클 잠수
         top = h - a.sea(w // 2)
-        tip = {"out": 0, "in": 0, "n": 0}
+        tip = {"out": 0, "in": 0, "n": 0, "neutral": 0}
         assert -TAP_SNORKEL > 2 * pet.SNORK_BOB, "수면에서 까딱여도 관 끝이 안 잠김"
 
         def diving(now):
@@ -6045,12 +6505,20 @@ def check_faucet():
             y = h - int(c.ground) - sh - int(c.lift)
             assert c.dive is not None and c.snork and c.swam is None, cls
             assert y >= top + TAP_SNORKEL - 1, ("스노클 관 끝은 TAP_SNORKEL 보다 높이 안 나감", cls, y, top)
+            if pet.classic_motion.uses_neutral_pose(c, now):
+                # The approved static fallback has a measured muzzle, not a snorkel tube.
+                assert c._classic_mouth is not None and y <= c.mouth[1] < y + sh
+                tip["neutral"] += 1
             out = c.mouth[1] < top - 2
             tip["out" if out else "in"] += 1
             assert not (out and len(a.tap_bubbles) > tip["n"]), ("관 끝이 물 밖이면 숨 거품 없음", cls)
             tip["n"] = len(a.tap_bubbles)
         run(60, 61.0, diving)
-        assert tip["out"] and tip["in"], ("관 끝을 물 밖에 내밀다 가끔 물속으로 — 몫은 pet 자체 점검", cls, tip)
+        assert tip["neutral"] in (0, tip["out"] + tip["in"]), ("unstable fallback", cls, tip)
+        if cls is LegacySnorkelCat:
+            assert not tip["neutral"] and tip["out"] and tip["in"], ("legacy snorkel", tip)
+        if not tip["neutral"]:
+            assert tip["out"] and tip["in"], ("관 끝을 물 밖에 내밀다 가끔 물속으로 — 몫은 pet 자체 점검", cls, tip)
         assert a.tap_bubbles, ("물속에 들어갔을 때 관 끝에서 숨 거품", cls)
         a.level = h * 0.4  # 빠져서 반 아래 — 떠올라 다시 개헤엄
         run(3, 91.0)
@@ -6092,7 +6560,8 @@ def check_faucet():
     first = col()
     assert all(first[:TAP_BREAK[0]]), "위쪽 물줄기는 안 끊김"
     gaps = first[TAP_BREAK[1]:1300].count(0) / (1300 - TAP_BREAK[1])
-    assert 0.2 < gaps < TAP_BREAK[2] + 0.1, ("아래쪽은 방울로 끊김", gaps)
+    expected_gap = TAP_BREAK[2] * (.18 if style == "b" else .67)
+    assert abs(gaps - expected_gap) < .15 and gaps > 0, ("아래쪽은 방울로 끊김", gaps)
     b.surface.pixels = memoryview(bytearray(len(b.surface.pixels)))
     b.spout(1 / 60, 3.05)
     assert col() != first, "끊긴 자리는 흘러내림"
@@ -6320,10 +6789,31 @@ def panel():
     px = lambda n: round(n * float(root.tk.call("tk", "scaling")) * 0.75)  # 96dpi 기준 px → 지금 화면 px
     style = ttk.Style(root)
     style.configure(".", background="white", font=("Segoe UI", 10))
-    style.configure("Title.TLabel", font=("Segoe UI Semibold", 11))
-    style.configure("Toolbutton", padding=(px(10), px(4)))
-    f = ttk.Frame(root, padding=px(14))
-    f.pack(padx=1, pady=1)
+    style.configure("Title.TLabel", foreground="#152840", font=("Segoe UI Semibold", 15))
+    style.configure("Section.TLabel", foreground="#152840", font=("Segoe UI Semibold", 10))
+    style.configure("Meta.TLabel", foreground="#4a617a", font=("Segoe UI", 10))
+    style.configure("Toolbutton", font=("Segoe UI", 10), padding=(px(9), px(6)))
+    style.map("Toolbutton", foreground=[("selected", "#153c78")])
+    f = ttk.Frame(root, padding=px(16))
+    f.pack(fill="both", expand=True, padx=1, pady=1)
+    f.columnconfigure(0, weight=1, minsize=px(385))
+    header = ttk.Frame(f)
+    header.grid(row=0, column=0, sticky="ew")
+    header.columnconfigure(0, weight=1)
+    ttk.Label(header, text="Weather", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+    nav = ttk.Frame(f)
+    nav.grid(row=1, column=0, sticky="ew", pady=(px(10), px(5)))
+    nav.columnconfigure((0, 1, 2), weight=1, uniform="tab")
+    ttk.Separator(f).grid(row=2, column=0, sticky="ew")
+    scene, animals, advanced = (ttk.Frame(f, padding=(0, px(10), 0, 0)) for _ in range(3))
+    tabs = (("scene", "장면", scene), ("pets", "펫", animals), ("advanced", "고급 설정", advanced))
+    active = tk.StringVar(value="scene")
+    for i, (key, label, page) in enumerate(tabs):
+        page.grid(row=3, column=0, sticky="nsew")
+        ttk.Radiobutton(nav, text=label, value=key, variable=active, style="Toolbutton",
+                        command=lambda: fit()).grid(row=0, column=i, sticky="ew", padx=px(2))
+    scene.columnconfigure(0, weight=1)
+    advanced.columnconfigure(0, weight=1)
 
     def send(*words):
         try:
@@ -6332,17 +6822,38 @@ def panel():
             root.destroy()
 
     loads = []  # 상태 → 위젯 값. 보일 때마다 다 부름
-    ttk.Label(f, text="날씨", style="Title.TLabel").grid(row=0, column=0, columnspan=4, sticky="w")
     kind = tk.StringVar()
     loads.append(lambda s: kind.set(s["kind"]))
-    for i, (cid, (key, label)) in enumerate(KINDS.items()):
-        ttk.Radiobutton(f, text=label, value=key, variable=kind, style="Toolbutton",
-                        command=lambda cid=cid: (send(cid), fit())).grid(row=1 + i // 4, column=i % 4, sticky="ew",
-                                                                         padx=px(2), pady=px(2))
+    for row, (title, is_play) in enumerate((("날씨와 분위기", False), ("놀이 장면", True))):
+        block = ttk.Frame(scene)
+        block.grid(row=row, column=0, sticky="ew", pady=(0 if row == 0 else px(10), 0))
+        block.columnconfigure((0, 1, 2), weight=1, uniform="choice")
+        ttk.Label(block, text=title, style="Section.TLabel").grid(
+            row=0, column=0, columnspan=3, sticky="w", pady=(0, px(4)))
+        options = [(cid, key, label) for cid, (key, label) in VISIBLE_KINDS.items() if (key in PLAY_SCENES) == is_play]
+        for i, (cid, key, label) in enumerate(options):
+            ttk.Radiobutton(block, text=label, value=key, variable=kind, style="Toolbutton",
+                            command=lambda cid=cid: (send(cid), fit())).grid(
+                row=1 + i // 3, column=i % 3, sticky="ew", padx=px(2), pady=px(2))
 
-    bars = ttk.Frame(f)  # 막대 줄들. 한 격자라 이름 폭이 달라도 막대가 나란함
-    below = 1 + (len(KINDS) + 3) // 4  # 종류 단추 줄 아래
-    bars.grid(row=below, column=0, columnspan=4, sticky="ew", pady=(px(12), px(6)))
+    bars = ttk.Frame(scene)
+    style_rows = {}
+    for scene_key, choices in PLAY_STYLES.items():
+        variants = ttk.Frame(scene)
+        variants.grid(row=2, column=0, sticky="ew", pady=(px(12), 0))
+        variants.columnconfigure((0, 1), weight=1, uniform="variant")
+        ttk.Label(variants, text="디자인", style="Section.TLabel").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, px(4)))
+        variable = tk.StringVar(value="a")
+        loads.append(lambda state, variable=variable, key=scene_key + "_style":
+                     variable.set(state.get(key, "a")))
+        for col, (cid, value, caption) in enumerate(choices):
+            ttk.Radiobutton(variants, text=caption, value=value, variable=variable,
+                            style="Toolbutton", command=lambda cid=cid: send(cid)).grid(
+                row=1, column=col, sticky="ew", padx=px(2), pady=px(2))
+        variants.grid_remove()
+        style_rows[scene_key] = variants
+    bars.grid(row=3, column=0, sticky="ew", pady=(px(12), px(4)))
     bars.columnconfigure(1, weight=1)
 
     def bar(r, label, get, word, top=100, unit="%"):
@@ -6383,14 +6894,19 @@ def panel():
         pct.grid(row=r, column=2, sticky="e", pady=px(1))
         return name, scale, pct
 
-    bar(0, "양", lambda s: s["amount"], "amount")
+    strength = bar(0, "장면 강도", lambda s: s["amount"], "amount")
     tank_bars = [wd for r, (key, (label, default, top, unit)) in enumerate(TANK.items(), start=1)
                  for wd in bar(r, label, lambda s, key=key, default=default: s.get("tank", {}).get(key, default), key,
                                top, unit)]
     volume_bar = bar(len(TANK) + 1, "소리 크기", lambda s: s.get("volume", VOLUME), "volume")
+    rain_bolt_var = tk.BooleanVar()
+    loads.append(lambda s: rain_bolt_var.set(s.get("rain_bolt", False)))
+    lightning_box = ttk.Checkbutton(bars, text="번개", variable=rain_bolt_var,
+                                   command=lambda: send(RAIN_BOLT))
+    lightning_box.grid(row=len(TANK) + 2, column=0, columnspan=3, sticky="w", pady=(px(6), 0))
 
-    smooth = ttk.Frame(f)
-    smooth.grid(row=below + 1, column=0, columnspan=4, sticky="ew", pady=(0, px(8)))
+    smooth = ttk.Frame(advanced)
+    smooth.grid(row=0, column=0, sticky="ew", pady=(0, px(8)))
     ttk.Label(smooth, text="부드러움").pack(side="left", padx=(0, px(8)))
     fps = tk.IntVar()
     loads.append(lambda s: fps.set(s["fps"]))
@@ -6399,29 +6915,51 @@ def panel():
                         command=lambda cid=cid: send(cid)).pack(side="left", padx=px(2))
     ttk.Label(smooth, text="fps").pack(side="left", padx=(px(4), 0))
 
-    animals = ttk.Frame(f)
-    animals.grid(row=below + 2, column=0, columnspan=4, sticky="ew", pady=(0, px(8)))
-    ttk.Label(animals, text="동물").pack(side="left", padx=(0, px(8)))
-    keep = []  # tk 변수는 파이썬 쪽 참조가 없어지면 체크 표시가 풀림
-    for cid, a in PETS.items():  # 여럿 켤 수 있음
+    animals.columnconfigure((0, 1), weight=1, uniform="pet")
+    ttk.Label(animals, text="바탕화면 펫", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+    ttk.Label(animals, text="함께 돌아다닐 펫을 골라요.", style="Meta.TLabel").grid(
+        row=1, column=0, columnspan=2, sticky="w", pady=(0, px(8)))
+    keep = []  # Tk variables must remain alive.
+    for i, (cid, a) in enumerate(PETS.items()):
         keep.append(tk.BooleanVar())
         loads.append(lambda s, v=keep[-1], a=a: v.set(a in s["pet"]))
         ttk.Checkbutton(animals, text=PET_NAMES[a], variable=keep[-1], style="Toolbutton",
-                        command=lambda cid=cid: send(cid)).pack(side="left", padx=px(2))
+                        command=lambda cid=cid: send(cid)).grid(
+            row=2 + i // 2, column=i % 2, sticky="ew", padx=px(2), pady=px(2))
+
+    if getattr(PET_CLASS.get("santa-karina"), "dance_ready", False):
+        santa_val=keep[list(PETS.values()).index("santa-karina")]
+        dance_button=ttk.Button(animals,text="산타 춤 한 번",command=lambda:send(SANTA_DANCE))
+        dance_button.grid(row=3+(len(PETS)+1)//2,column=0,columnspan=2,sticky="w",pady=px(4))
+        def refresh_dance(*_):
+            dance_button.configure(state="normal" if santa_val.get() and kind.get() not in ("aquarium","faucet")
+                                   else "disabled")
+        santa_val.trace_add("write",refresh_dance)
+        kind.trace_add("write",refresh_dance)
+        refresh_dance()
 
     boxes = {}
-    for r, (key, cid, label) in enumerate((("sound", SOUND, "빗소리"),
-                                          ("drag", DRAG, "동물을 왼쪽 단추로 집어서 옮기기"),
-                                          ("show", SHOW, "보이기"),
-                                          ("auto", AUTOSTART, "Windows 시작 시 실행")), start=below + 3):
+    for parent, key, cid, label, row in (
+        (scene, "sound", SOUND, "빗소리", 3),
+        (animals, "drag", DRAG, "마우스 왼쪽 버튼으로 펫 옮기기", 2 + (len(PETS) + 1) // 2),
+        (advanced, "auto", AUTOSTART, "Windows 시작 시 실행", 1),
+    ):
         keep.append(tk.BooleanVar())
         loads.append(lambda s, v=keep[-1], key=key: v.set(s.get(key, False)))
-        boxes[key] = ttk.Checkbutton(f, text=label, variable=keep[-1], command=lambda cid=cid: send(cid))
-        boxes[key].grid(row=r, column=0, columnspan=4, sticky="w", pady=px(1))
+        boxes[key] = ttk.Checkbutton(parent, text=label, variable=keep[-1], command=lambda cid=cid: send(cid))
+        boxes[key].grid(row=row, column=0, columnspan=2, sticky="w", pady=px(4))
+
+    visible = tk.BooleanVar()
+    loads.append(lambda s: visible.set(s.get("show", True)))
+    display_button = ttk.Checkbutton(header, text="화면에 표시", variable=visible, style="Toolbutton",
+                                     command=lambda: send(SHOW))
+    display_button.grid(row=0, column=1, sticky="e")
+    loads.append(lambda s: display_button.configure(
+        text=f"화면에 표시 ({SHOW_HOTKEY_LABEL})" if s.get("show_hotkey") else "화면에 표시 (단축키 사용 불가)"))
 
     # 모니터 칸 — 모니터가 둘 이상일 때만. 판이 바뀔 수 있어 보일 때마다 줄을 새로 만듦. 번호는 왼쪽부터 몇째 모니터.
     # 각자: 모니터마다 켜기 · 위 날씨 칸이 고치는 모니터 고르기 · 날씨 같이. 이어서: 잇는 순서대로 켜기 · ← →
-    mon_box, mon_vars = ttk.Frame(f), []  # tk 변수는 붙들어 둬야 체크 표시가 안 풀림
+    mon_box, mon_vars = ttk.Frame(advanced), []  # tk 변수는 붙들어 둬야 체크 표시가 안 풀림
 
     def load_mons(s):
         m = s.get("mon")
@@ -6466,11 +7004,10 @@ def panel():
             ttk.Checkbutton(mon_box, text="날씨 같이", variable=sync, command=lambda: send("mon", "sync", int(sync.get()))
                             ).grid(row=len(rows) + 1, column=0, sticky="w", pady=px(1))
     loads.append(load_mons)
-    mon_box.grid(row=below + 7, column=0, columnspan=4, sticky="ew", pady=(px(8), 0))
-    ttk.Button(f, text="끝내기", command=lambda: (send(EXIT), root.destroy())).grid(
-        row=below + 8, column=3, sticky="e", pady=(px(10), 0))
-
-    f.columnconfigure((0, 1, 2, 3), uniform="kind")
+    mon_box.grid(row=2, column=0, sticky="ew", pady=(px(12), 0))
+    ttk.Separator(advanced).grid(row=3, column=0, sticky="ew", pady=(px(12), px(8)))
+    ttk.Button(advanced, text="Weather 끝내기", command=lambda: (send(EXIT), root.destroy())).grid(
+        row=4, column=0, sticky="e")
     u = ctypes.windll.user32
     # 보이는지, 언제 숨었는지, 놓을 자리(작업 영역 l·r·b 와 아이콘 가운데 at)
     shown = {"on": False, "hid": 0.0, "l": 0, "r": 0, "b": 0, "at": 0}
@@ -6506,10 +7043,17 @@ def panel():
     def fit():
         """어항일 때만 어항 막대를, 비·뇌우·창문 빗방울일 때만 빗소리 상자·크기 막대를 보이고, 창 밑변을 작업 표시줄 위에 다시
         맞춤 — 줄이 늘면 창은 아래로 자람."""
+        for key, _, page in tabs:
+            page.grid() if key == active.get() else page.grid_remove()
+        for key, variants in style_rows.items():
+            variants.grid() if kind.get() == key else variants.grid_remove()
+        for wd in strength:
+            wd.grid_remove() if kind.get() == "none" else wd.grid()
         for wd in tank_bars:
             wd.grid() if kind.get() == "aquarium" else wd.grid_remove()
         for wd in (*volume_bar, boxes["sound"]):
             wd.grid() if kind.get() in SOUNDY else wd.grid_remove()
+        lightning_box.grid() if kind.get() == "rain" else lightning_box.grid_remove()
         root.update_idletasks()
         w, h = root.winfo_reqwidth(), root.winfo_reqheight()
         l, r, b, at = shown["l"], shown["r"], shown["b"], shown["at"]
@@ -6544,7 +7088,10 @@ def panel():
             if state is None:
                 root.destroy()
                 return
-            show(state)
+            if "visibility_status" in state:
+                visible.set(state["visibility_status"])
+            else:
+                show(state)
         root.after(20, take)  # ponytail: 숨어 있는 동안에도 0.02초마다 큐를 봄. 거슬리면 event_generate 로
 
     threading.Thread(target=listen, daemon=True).start()

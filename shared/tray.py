@@ -21,6 +21,7 @@ WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPA
 WM_DESTROY, WM_CLOSE, WM_NULL, WM_USER = 0x0002, 0x0010, 0x0000, 0x0400
 WM_LBUTTONUP, WM_RBUTTONUP = 0x0202, 0x0205
 WM_TRAY = WM_USER + 1
+WM_HOTKEY, HOTKEY_ID = 0x0312, 1
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
 NIF_MESSAGE, NIF_ICON, NIF_TIP = 1, 2, 4
 MF_STRING, MF_POPUP, MF_SEPARATOR, MF_CHECKED = 0x0, 0x10, 0x800, 0x8
@@ -59,6 +60,10 @@ user32.TrackPopupMenu.argtypes = (wintypes.HMENU, wintypes.UINT, ctypes.c_int, c
 user32.DestroyMenu.argtypes = (wintypes.HMENU,)
 user32.SetForegroundWindow.argtypes = (wintypes.HWND,)
 user32.DestroyWindow.argtypes = (wintypes.HWND,)
+user32.RegisterHotKey.argtypes = (wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT)
+user32.RegisterHotKey.restype = wintypes.BOOL
+user32.UnregisterHotKey.argtypes = (wintypes.HWND, ctypes.c_int)
+user32.UnregisterHotKey.restype = wintypes.BOOL
 user32.LoadImageW.argtypes = (wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int,
                               wintypes.UINT)
 user32.LoadImageW.restype = wintypes.HANDLE
@@ -85,10 +90,11 @@ def icon_rect(class_name):
 class Tray:
     """menu() 는 메뉴를 열 때마다 불린다. 항목: (글, id, 체크?) · (글, [하위 항목]) · None(구분선)."""
 
-    def __init__(self, class_name, icon_path, tip, menu, on_command, on_left=None):
+    def __init__(self, class_name, icon_path, tip, menu, on_command, on_left=None, *, hotkey=None):
         """on_left 를 주면 왼쪽 클릭은 메뉴 대신 그걸 부름(트레이 스레드에서). menu 가 None 이면 오른쪽 클릭도."""
         self.class_name, self.icon_path, self.tip = class_name, str(icon_path), tip
         self.menu, self.on_command, self.on_left = menu, on_command, on_left
+        self.hotkey, self.hotkey_registered = hotkey, False
         self.hwnd = None
         self.ready = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
@@ -125,6 +131,9 @@ class Tray:
         sm = user32.GetSystemMetrics(49)  # SM_CXSMICON — 배율이 반영된 작은 아이콘 크기
         self.hicon = user32.LoadImageW(None, self.icon_path, 1, sm, sm, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
         shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(self._data(NIF_MESSAGE | NIF_ICON | NIF_TIP)))
+        if self.hwnd and self.hotkey:
+            mods, vk, _ = self.hotkey
+            self.hotkey_registered = bool(user32.RegisterHotKey(self.hwnd, HOTKEY_ID, mods, vk))
         self.ready.set()
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -140,6 +149,9 @@ class Tray:
         if msg == WM_TRAY and lparam in (WM_LBUTTONUP, WM_RBUTTONUP):
             self._popup()
             return 0
+        if msg == WM_HOTKEY and wparam == HOTKEY_ID and self.hotkey_registered:
+            self.on_command(self.hotkey[2])
+            return 0
         if msg == self.taskbar_created:
             shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(self._data(NIF_MESSAGE | NIF_ICON | NIF_TIP)))
             return 0
@@ -148,6 +160,9 @@ class Tray:
             user32.DestroyWindow(hwnd)
             return 0
         if msg == WM_DESTROY:
+            if self.hotkey_registered:
+                user32.UnregisterHotKey(hwnd, HOTKEY_ID)
+                self.hotkey_registered = False
             user32.PostQuitMessage(0)
             return 0
         return user32.DefWindowProcW(hwnd, msg, wparam, lparam)

@@ -170,7 +170,19 @@ def ui_items(hwnd):
     return out
 
 
-def frames(bar=None):
+def compact_button_span(items, frame):
+    """Visible launch/pinned/running buttons, not the full-width UIA parent."""
+    fl, ft, fr, fb = frame
+    boxes = [(l,t,r,b) for c,(l,t,r,b) in items
+             if (c in ("ToggleButton", "Taskbar.TaskListButtonAutomationPeer")
+                 and fl <= l < r <= fr and ft <= t < b <= fb
+                 and b-t >= (fb-ft)/2 and r-l <= 4*(fb-ft))]
+    if not boxes or not any(c == "Taskbar.TaskListButtonAutomationPeer" and r in boxes for c,r in items):
+        return frame  # unknown taskbar scheme: keep existing fallback
+    return min(r[0] for r in boxes), min(r[1] for r in boxes), max(r[2] for r in boxes), max(r[3] for r in boxes)
+
+
+def frames(bar=None, *, compact=False):
     """작업 표시줄에서 눈에 보이는 틀 [(왼, 위, 오른)] — 앱 단추 묶음, 알림 영역 단추들, 그 위에 얹힌 usage-hud ·
     sysmon 창. 작업 표시줄 테마(FrostyGlass 등)가 바탕을 투명하게 두고 이것들만 알약으로 띄우면 그 모양이 됨.
     단추 묶음을 못 찾으면 None — 그때는 모양을 모르니 작업 표시줄 윗변 전체를 바닥으로 봄. bar 를 안 주면 주 모니터 것.
@@ -186,7 +198,9 @@ def frames(bar=None):
     out = [r for c, r in items if c == "Taskbar.TaskbarFrameAutomationPeer"]
     if not out:
         return None
-    tray = [r for c, r in items if c.startswith("SystemTray.")]
+    if compact:
+        out = [compact_button_span(items, frame) for frame in out]
+    tray = [r for c, r in items if c.startswith("SystemTray.") and r[2] > r[0] and r[3] > r[1]]
     if tray:  # TrayNotifyWnd 는 알약보다 왼쪽으로 12px 넓어서 단추들을 합침
         out.append((min(r[0] for r in tray), min(r[1] for r in tray), max(r[2] for r in tray), 0))
     for cls, title in ((None, "usage-hud"), ("PlayroomSysmonSurface", None)):

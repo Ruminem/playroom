@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "clips": {
+    "large": {
+      "status": "verified",
+      "frame_count": 80,
+      "fps": 24.0,
+      "size": [
+        68,
+        84
+      ],
+      "rgba_sha256": "6d1a2066893d833004a60330118a37d70639cd75ac1942444691900d5aedb222",
+      "source": {
+        "generator": "Gemini Veo",
+        "mode": "extracted_native_frames",
+        "sha256": "1a69b1c581a542c75257bee56734897488a2b758aeba266812498738b2d4175d",
+        "start_frame": 16,
+        "end_frame": 96,
+        "roi": [
+          336,
+          116,
+          600,
+          560
+        ],
+        "anchor": [
+          308.0,
+          206.0
+        ],
+        "large_scale": 0.11
+      }
+    },
+    "small": {
+      "status": "verified",
+      "frame_count": 80,
+      "fps": 24.0,
+      "size": [
+        68,
+        84
+      ],
+      "rgba_sha256": "a93fbdfb6b130a46bc57be5f132af20be039a93c412faf28cd8f31d87fb63977",
+      "source": {
+        "generator": "Gemini Veo",
+        "mode": "extracted_native_frames",
+        "sha256": "1a69b1c581a542c75257bee56734897488a2b758aeba266812498738b2d4175d",
+        "start_frame": 16,
+        "end_frame": 96,
+        "roi": [
+          336,
+          116,
+          600,
+          560
+        ],
+        "anchor": [
+          308.0,
+          206.0
+        ],
+        "large_scale": 0.11
+      }
+    }
+  }
+}
