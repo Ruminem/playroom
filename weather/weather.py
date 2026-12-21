@@ -4992,7 +4992,7 @@ class App:
             if key == b.kind:
                 play += [None, *((caption, cid, value == getattr(b, key + "_style", "a"))
                                   for cid, value, caption in choices)]
-        return [("보이기", SHOW, self.visible), ("토치 (눈)", TORCH, self.torch_enabled),
+        return [("보이기", SHOW, self.visible), *(() if MAC else (("토치 (눈)", TORCH, self.torch_enabled),)),
                 None, ("장면", options), ("놀이 장면", play), None,
                 ("장면 강도", [("%d%%" % p, cid, p == b.amount) for cid, p in AMOUNTS.items()]),
                 ("부드러움", [("%dfps" % n, cid, n == self.fps) for cid, n in FPS_IDS.items()]),
