@@ -6,6 +6,8 @@ pixels 는 그 메모리를 바로 가리키는 memoryview 라 슬라이스 대�
 창을 만든 스레드가 pump() 로 메시지를 비워 줘야 한다.
 """
 import ctypes
+import time
+from functools import lru_cache
 from ctypes import wintypes
 
 import overlay
@@ -97,6 +99,82 @@ def to_buffer(x, y, panes):
     return x - l + sx, y - t + sy
 
 
+class _CursorInfo(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("handle", wintypes.HANDLE), ("point", wintypes.POINT)]
+
+
+class _IconInfo(ctypes.Structure):
+    _fields_ = [("icon", wintypes.BOOL), ("x", wintypes.DWORD), ("y", wintypes.DWORD),
+                ("mask", wintypes.HBITMAP), ("color", wintypes.HBITMAP)]
+
+
+class _BitmapInfo(ctypes.Structure):
+    _fields_ = [("type", wintypes.LONG), ("width", wintypes.LONG), ("height", wintypes.LONG),
+                ("stride", wintypes.LONG), ("planes", wintypes.WORD), ("bpp", wintypes.WORD),
+                ("bits", ctypes.c_void_p)]
+
+
+user32.GetCursorInfo.argtypes = (ctypes.POINTER(_CursorInfo),)
+user32.GetIconInfo.argtypes = (wintypes.HANDLE, ctypes.POINTER(_IconInfo))
+user32.DrawIconEx.argtypes = (wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.HANDLE,
+                              ctypes.c_int, ctypes.c_int, wintypes.UINT, wintypes.HBRUSH, wintypes.UINT)
+gdi32.GetObjectW.argtypes = (wintypes.HGDIOBJ, ctypes.c_int, ctypes.c_void_p)
+gdi32.SelectObject.restype = wintypes.HGDIOBJ
+
+
+@lru_cache(maxsize=12)
+def _cursor_ink_mask(handle, dpi, epoch):
+    """Return occupied cursor pixels relative to its hotspot, in physical pixels."""
+    icon = _IconInfo()
+    if not user32.GetIconInfo(handle, ctypes.byref(icon)):
+        return None
+    dc = dib = old = None
+    try:
+        bitmap = _BitmapInfo()
+        if not gdi32.GetObjectW(icon.color or icon.mask, ctypes.sizeof(bitmap), ctypes.byref(bitmap)):
+            return None
+        w, h = bitmap.width, bitmap.height
+        if not icon.color:
+            h //= 2  # Monochrome cursors have stacked AND/XOR masks.
+        if not (1 <= w <= 256 and 1 <= h <= 256):
+            return None
+        bih = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32)
+        bits = ctypes.c_void_p()
+        dc = gdi32.CreateCompatibleDC(None)
+        if not dc:
+            return None
+        dib = gdi32.CreateDIBSection(dc, ctypes.byref(bih), 0, ctypes.byref(bits), None, 0)
+        if not dib or not bits.value:
+            return None
+        old = gdi32.SelectObject(dc, dib)
+        if not old:
+            return None
+        shape = set()
+        # Two backgrounds detect black fills, alpha cursors and inverted legacy cursor pixels.
+        for bg in (0, 255):
+            ctypes.memset(bits, bg, w * h * 4)
+            if not user32.DrawIconEx(dc, 0, 0, handle, w, h, 0, None, 3):  # DI_NORMAL
+                return None
+            gdi32.GdiFlush()
+            data = ctypes.string_at(bits, w * h * 4)
+            for i in range(0, len(data), 4):
+                if any(c != bg for c in data[i:i + 3]):
+                    y, x = divmod(i // 4, w)
+                    shape.add((x - icon.x, y - icon.y))
+        return frozenset(shape) if shape else None
+    finally:
+        if old:
+            gdi32.SelectObject(dc, old)
+        if dib:
+            gdi32.DeleteObject(dib)
+        if dc:
+            gdi32.DeleteDC(dc)
+        for bmp in (icon.mask, icon.color):
+            if bmp:
+                gdi32.DeleteObject(bmp)
+
+
 class Surface:
     def __init__(self, left, top, width, height, class_name, on_mouse=None, panes=None):
         """on_mouse 를 주면 catch(True) 인 동안 왼쪽 단추를 on_mouse(True)·(False) 로 알림(pump 안에서, 이 스레드).
@@ -177,6 +255,34 @@ class Surface:
         for p in self._panes:
             ex = user32.GetWindowLongPtrW(p[0], -20)  # GWL_EXSTYLE
             user32.SetWindowLongPtrW(p[0], -20, ex & ~WS_EX_TRANSPARENT if on else ex | WS_EX_TRANSPARENT)
+
+    def cursor_shape(self, dpi):
+        """Sample only while torch is visible; do not change or retain cursor bitmaps."""
+        now = time.monotonic()
+        until, previous_dpi, value = getattr(self, "_cursor_shape_sample", (0, 0, None))
+        if now < until and dpi == previous_dpi:
+            return value
+        info = _CursorInfo(ctypes.sizeof(_CursorInfo))
+        if not user32.GetCursorInfo(ctypes.byref(info)):
+            value = None
+        elif not (info.flags & 1) or not info.handle:  # CURSOR_SHOWING
+            value = ()
+        else:
+            value = _cursor_ink_mask(info.handle, dpi, int(now // 30))
+        self._cursor_shape_sample = (now + .08, dpi, value)
+        return value
+
+    def cursor_screen(self):
+        """실제 화면 좌표. 커서를 읽지 못하면 None (잠금 화면 등)."""
+        pt = wintypes.POINT()
+        return (pt.x, pt.y) if user32.GetCursorPos(ctypes.byref(pt)) else None
+
+    def pane_dpi(self, index):
+        """Per-monitor DPI-aware 창의 현재 배율. DPI 변경 시 다음 프레임부터 반영."""
+        try:
+            return user32.GetDpiForWindow(wintypes.HWND(self._panes[index][0])) or 96
+        except AttributeError:  # 구형 Windows
+            return 96
 
     def cursor(self):
         """마우스 커서 자리. 창 하나면 그 창 왼쪽 위 기준 px, 여럿이면 버퍼 기준(to_buffer). 한 번 1.3µs."""

@@ -36,6 +36,7 @@ import threading
 import time
 import types
 from pathlib import Path
+from functools import lru_cache
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared"))
 MAC = sys.platform == "darwin"
@@ -112,6 +113,9 @@ DIFFUSE_PASSES = 2  # settle 한 번에 퍼뜨리는 횟수
 DRIFT, LOOSE, LIFT = 0.12, 3.0, 2.0  # 바람에 날리는 눈: 바람 px/초 × 초당 옮기는 비율 · 겉의 날리는 두께 px · 넘는 턱 px
 MELT_PER_SEC = 0.0045  # 높이에 비례해 녹는 비율. 넣는 양 ÷ 이 값에서 높이가 멈춤 (높이는 DRIFT_HILLS 주석)
 SETTLE_SEC = 0.25
+TORCH_RADIUS = 88.0  # 96dpi 기준 논리 px. 중심에서 멀수록 약해짐
+TORCH_MELT = 3.2  # 중심 열의 초당 녹는 비율 (지수 감쇠)
+TORCH_FPS, TORCH_FRAMES = 18, 12
 FRAMES_EVERY = 3   # 작업 표시줄 틀을 다시 읽는 간격 초. 한 번 55ms(UI 자동화)라 다른 스레드에서
 FULLSCREEN_EVERY = 0.25  # 전체 화면 앱이 떴는지 보는 간격 초. 한 번 0.1ms
 MONITORS_EVERY = 2  # 모니터를 꽂거나 빼거나 배치·작업 표시줄이 바뀌었는지 보는 간격 초. 한 번 1ms 아래
@@ -647,6 +651,7 @@ RETIRED_SCENES = frozenset(("hail", "storm", "fog", "aurora", "fireflies", "bugs
 VISIBLE_KINDS = {cid: (key, label) for cid, (key, label) in KINDS.items() if key not in RETIRED_SCENES}
 RAIN_BOLT = 51
 SANTA_DANCE = 52
+TORCH = 53
 SNOW_BLIZZARD = 54
 PLAY_SCENES = frozenset(("aquarium", "faucet", "fireworks"))
 PLAY_STYLES = {
@@ -754,6 +759,114 @@ def trim(row):
     while end > lead and px[end - 1][3] == 0:
         end -= 1
     return lead * 4, b"".join(px[lead:end])
+
+
+@lru_cache(maxsize=12)
+def torch_contour_frames(shape, dpi):
+    """Build twelve frames from the real exterior contour, not its bounding box."""
+    scale = dpi / 96
+    rim = max(1, round(1.35 * scale))
+    lift = max(3, round(5.5 * scale))
+    xs, ys = zip(*shape)
+    pad = lift + rim + 2
+    a, b, c, d = min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad
+    dirs = ((0, -1), (-1, 0), (1, 0), (0, 1))
+    exterior, todo = {(a, b)}, [(a, b)]
+    while todo:
+        x, y = todo.pop()
+        for dx, dy in dirs:
+            q = x + dx, y + dy
+            if a <= q[0] <= c and b <= q[1] <= d and q not in shape and q not in exterior:
+                exterior.add(q)
+                todo.append(q)
+    edge = {(x + dx, y + dy) for x, y in shape for dx, dy in dirs
+            if (x + dx, y + dy) in exterior}
+
+    # Extend a soft rim outwards; enclosed holes and the actual ink stay clear.
+    distances = {q: 1 for q in edge}
+    front = edge
+    for distance in range(2, rim + 1):
+        front = {(x + dx, y + dy) for x, y in front for dx, dy in dirs
+                 if (x + dx, y + dy) in exterior and (x + dx, y + dy) not in distances}
+        distances.update((q, distance) for q in front)
+
+    # Roots are real outer-edge pixels with cursor ink directly below them.
+    roots = sorted((q for q in edge if (q[0], q[1] + 1) in shape),
+                   key=lambda q: (q[0], q[1]))
+    selected = []
+    sep = max(3, round(4 * scale))
+    for i in range(min(4, len(roots))):
+        aim = (i + .5) * len(roots) / min(4, len(roots))
+        for j in sorted(range(len(roots)), key=lambda j: abs(j - aim)):
+            q = roots[j]
+            if all(abs(q[0] - x) + abs(q[1] - y) >= sep for x, y in selected):
+                selected.append(q)
+                break
+    frames = []
+    for step in range(TORCH_FRAMES):
+        phase = math.tau * step / TORCH_FRAMES
+        intensity = {q: (.78 if dis == 1 else .30) + .10 * math.sin(phase + q[1] * .65)
+                     for q, dis in distances.items()}
+        for i, (x, y) in enumerate(selected):
+            local = phase + i * 2.39
+            height = max(2, round(lift * (.63 + .33 * math.sin(local))))
+            for j in range(1, height + 1):
+                t = j / (height + 1)
+                swing = round(math.sin(local - t * 2.8) * t * scale)
+                half = max(0, round((1.35 - t * 1.5) * scale))
+                for off in range(-half, half + 1):
+                    q = x + swing + off, y - j
+                    if q in exterior:
+                        power = (.82 - t * .45) * (1 if off == 0 else .65)
+                        intensity[q] = max(intensity.get(q, 0), power)
+        # Keep every tongue physically connected even on sparse one-pixel glyphs.
+        connected, active = set(edge), list(edge)
+        while active:
+            x, y = active.pop()
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    q = x + dx, y + dy
+                    if q in intensity and q not in connected:
+                        connected.add(q)
+                        active.append(q)
+        scan = {}
+        for x, y in sorted(connected, key=lambda q: (q[1], q[0])):
+            value = intensity[x, y]
+            hot = value ** 2
+            rgb = 255, round(54 + 174 * hot), round(12 + 113 * hot)
+            pixels = scan.setdefault(y, [])
+            if not pixels or pixels[-1][0] + len(pixels[-1][1]) // 4 != x:
+                pixels.append((x, bytearray()))
+            pixels[-1][1].extend(pixel(rgb, round(239 * value)))
+        frames.append(tuple((y, tuple((x, bytes(data)) for x, data in row)) for y, row in scan.items()))
+    return tuple(frames)
+
+
+def draw_torch(px, stride, target, now, shape=None):
+    """Composite flames on the sampled cursor's outside edge only."""
+    if not shape:
+        return
+    cx, cy, dpi, (left, top, right, bottom) = target
+    rows = torch_contour_frames(shape, dpi)[int(now * TORCH_FPS) % TORCH_FRAMES]
+    for dy, runs in rows:
+        y = cy + dy
+        if not top <= y < bottom:
+            continue
+        for dx, data in runs:
+            start = 4 * (cx + dx)
+            lo, hi = max(left * 4, start), min(right * 4, start + len(data))
+            if lo >= hi:
+                continue
+            off = y * stride + lo
+            src = data[lo - start:hi - start]
+            dst = px[off:off + len(src)]
+            out = bytearray(src)
+            for k in range(0, len(src), 4):
+                keep = 255 - src[k + 3]
+                if dst[k + 3]:
+                    for channel in range(4):
+                        out[k + channel] += dst[k + channel] * keep // 255
+            px[off:off + len(src)] = out
 
 
 def shade(sprite, k=SHADE_K):
@@ -1033,7 +1146,20 @@ class Pile:
         for i, w in weights:  # 언덕은 상한에 가까울수록 덜 쌓임 — 딱 자르면 마루가 납작한 탁자가 됨
             h[i] = min(self.cap, h[i] + vol * w / total * ((1 - (h[i] / self.cap) ** 2) if self.gain else 1))
 
-    def settle(self, melt):
+    def warm(self, heat, cx, cy, radius, left, right, height, seconds):
+        """이번 프레임의 열을 실제 눈 표면 열에 적립. 계산도 각 프레임에 나눠서 settle 순간 몰리지 않음."""
+        if self.thaw_zones is None or seconds <= 0:
+            return
+        r2, h, base = radius * radius, self.h, self.base
+        for x in range(max(left, math.ceil(cx - radius)), min(right, math.floor(cx + radius) + 1)):
+            if h[x] <= 0.01:
+                continue
+            d2 = (x - cx) ** 2 + (height - base[x] - h[x] - cy) ** 2
+            if d2 < r2:
+                weight = (1 - d2 / r2) ** 2
+                heat[x] = heat.get(x, 0.0) + seconds * weight
+
+    def settle(self, melt, heat=None):
         h, n, base = self.h, len(self.h), self.base
         # 안식각: 넘친 높이 차의 반을 낮은 쪽으로(가진 눈만큼만). 한 방향으로만 훑으면 한쪽으로 쏠리므로 번갈아 훑음
         order = range(n - 1) if self.flip else range(n - 2, -1, -1)
@@ -1056,14 +1182,22 @@ class Pile:
             for i, f in enumerate(flow):
                 h[i] += f
                 h[i + 1] -= f
-        if melt and self.thaw_zones is not None:
+        if (melt or heat) and self.thaw_zones is not None:
             levels = self.thaw_zones
             # The thin, exposed edges recede first; the thicker patches remain fluffy longer.
             fraction = [v * max(0.0, 1 - melt * k * (1.42 if v < 2.5 else 1.0))
                         if v > 0.01 else 0.0 for v, k in zip(h, levels)]
+            if heat:
+                # 같은 열을 여러 프레임 덥혀도 머문 초만큼만 녹임. 실제 표면까지의 2차원 거리.
+                # 자연 해빙 뒤에 국소 열을 더하되 기존 물기 생성·상한은 한 곳에서 처리.
+                for x, seconds in heat.items():
+                    v = fraction[x] * math.exp(-TORCH_MELT * seconds * (1.42 if h[x] < 2.5 else 1.0))
+                    fraction[x] = v if v > 0.01 else 0.0
             if melt < 0.05:  # Don't spawn transient moisture when waking after a long pause.
                 occupied = {x // 42 for x, _, _ in self.thaw_spots}
-                for x in range(9, n - 8, 13):
+                # 기존 눈 물기 표본 + 토치가 닿은 가장자리 열. 같은 bucket 은 하나만.
+                candidates = itertools.chain(range(9, n - 8, 13), heat) if heat else range(9, n - 8, 13)
+                for x in candidates:
                     if len(self.thaw_spots) >= SNOW_WET_LIMIT:
                         break
                     if h[x] >= 1.30 > fraction[x] and x // 42 not in occupied:
@@ -1151,6 +1285,17 @@ def canvas(pieces):
     h = max(p.h for p in pieces)
     xs = list(itertools.accumulate((p.w for p in pieces), initial=0))
     return xs[-1], h, [(x, h - p.h) for x, p in zip(xs, pieces)]
+
+
+def torch_pane(pieces, positions, hidden, screen):
+    """토치는 커서가 실제로 든 보이는 조각에서만 작동. 가상 판의 근접 창 fallback 은 쓰지 않음."""
+    if screen is None:
+        return None
+    x, y = screen
+    for i, (p, (sx, sy)) in enumerate(zip(pieces, positions)):
+        if i not in hidden and p.left <= x < p.left + p.w and p.top <= y < p.top + p.h:
+            return i, x - p.left + sx, y - p.top + sy, (sx, sy, sx + p.w, sy + p.h)
+    return None
 
 
 def board_floor(pieces, full, frames_of):
@@ -2238,6 +2383,7 @@ class Weather:
     # 검사는 __new__ 로 판을 만들고 쓰는 것만 채움 — 모니터 하나짜리 판의 값
     scale, span, sun_x, tall, edges, closed = 1.0, None, None, None, None, False
     rain_bolt = snow_blizzard = False
+    torch_enabled = False
 
     def __init__(self, pieces, kind, amount, animals=(), tank=None, drag=False, visible=True):
         self.kind, self.amount, self.visible, self.pieces = kind, amount, visible, pieces
@@ -2248,6 +2394,7 @@ class Weather:
         self.tank = {k: (tank or {}).get(k, TANK[k][1]) for k in TANK}  # 어항 막대. 어항이 아닐 때 바꿔도 남겨 둠
         self.drag, self.catching = drag and not MAC, False  # 동물 집기를 켰나 · 지금 창이 클릭을 받나
         self.w, self.h, at = canvas(pieces)
+        self.torch_positions = at
         # 기준 조각 = 제일 높은 것(같으면 주 모니터). 화면 폭에 비례하던 크기(빛줄기·가지·무늬 굽이)는 이 폭에, 해는
         # 이 조각 가운데에 맞춤 — 이은 판이 넓다고 다 늘어나지 않게. 수는 넓이만큼(scale) 늘림
         r = max(range(len(pieces)), key=lambda i: (pieces[i].h, pieces[i].main))
@@ -2386,6 +2533,8 @@ class Weather:
             return
         elif cid == SHOW:
             self.visible = not self.visible
+            if getattr(self, "torch_heat", None):
+                self.torch_heat.clear()
             self.surface.show(self.visible, self.hidden)
             self.press(False)
             return
@@ -4202,6 +4351,7 @@ class Weather:
         self.full_clear = True
         self.flakes, self.drops, self.splashes, self.flies, self.breaths = [], [], [], [], []  # 수는 끝에 retune 이 채움
         self.crowns, self.gust_phase = [], random.uniform(0, math.tau)
+        self.torch_heat = {}
         self.snow_crystals, self.crystal_due = [], 0.0
         self.snow_puffs, self.puff_gap = [], 0.0
         self.landed, self.glints, self.glint_due = [], [], 0.0  # 쌓인 눈 위의 내려앉은 송이 · 반짝이
@@ -4356,6 +4506,40 @@ class Weather:
             self.rays_drawn = None  # 새 물빛엔 빛줄기가 없음
         t = self.aq_tint[1]
         self.water, self.bubble_sprites, self.ray_rows, self.jelly_sprites = t["water"], t["bubbles"], t["rays"], t["jelly"]
+
+    def toggle_torch(self, enabled):
+        self.torch_enabled = enabled
+        self.torch_heat.clear()  # 끄면 아직 settle 하지 않은 열도 버림
+
+    def sample_torch(self, dt):
+        """프레임 간격만 적립. 옮긴 순간 새 위치에 지난 0.25초의 열을 몰아주지 않음."""
+        if not self.torch_enabled or self.kind != "snow" or not self.visible:
+            return None
+        hit = torch_pane(self.pieces, self.torch_positions, self.hidden, self.surface.cursor_screen())
+        if hit is None:
+            return None
+        i, cx, cy, bounds = hit
+        # 파이썬 버퍼는 실제 픽셀(Windows) 또는 논리 pt(macOS); 좌표에 DPI를 또 곱하지 않음.
+        dpi = max(72, min(480, self.surface.pane_dpi(i)))
+        radius = TORCH_RADIUS * dpi / 96
+        left, _, right, _ = bounds
+        if cy >= self.h - self.strip_h - radius:  # 눈이 있는 띠에서 반경만큼 위에까지
+            self.pile.warm(self.torch_heat, cx, cy, radius, left, right, self.h, min(0.1, max(0.0, dt)))
+        return cx, cy, dpi, bounds
+
+    def torch_pets(self, target, now):
+        """가까운 펫은 기존 watch/calm 동작으로 잠깐 돌아봄. 집기·낙하·춤은 건드리지 않음."""
+        cx, cy, dpi, (left, top, right, bottom) = target
+        r2 = (TORCH_RADIUS * dpi / 96) ** 2
+        for p in self.pets.values():
+            if p.held or p.air or p.under or getattr(p, "leap", None) or p.state == "dance":
+                continue
+            box = p.box()
+            if box:
+                x, y, w, h = box
+                l, t, r, b = max(left, x), max(top, y), min(right, x + w), min(bottom, y + h)
+                if l < r and t < b and max(l - cx, cx - r, 0) ** 2 + max(t - cy, cy - b, 0) ** 2 < r2:
+                    p.watch(now, cx)
 
     # ── 동물 ──
     def react(self, now):
@@ -4550,13 +4734,18 @@ class Weather:
             self.surface.clear(top)
         else:
             self.surface.clear()
+        torch = self.sample_torch(dt) if kind == "snow" and getattr(self, "torch_enabled", False) else None
         piled = kind in ("snow", "hail")
         if piled:
             draw = self.render_beads if kind == "hail" else self.render_pile
             if now - self.last_settle >= SETTLE_SEC:
                 melt = MELT_PER_SEC * (HAIL_MELT if kind == "hail" else 1)
                 el = now - self.last_settle
-                self.pile.settle(melt * el)
+                if kind == "snow" and getattr(self, "torch_heat", None):
+                    self.pile.settle(melt * el, self.torch_heat)
+                    self.torch_heat.clear()
+                else:
+                    self.pile.settle(melt * el)
                 if kind == "snow":  # 우박 알은 무거워 안 날림
                     self.pile.blow(DRIFT * self.wind(now) * el)
                 self.last_settle = now
@@ -4587,6 +4776,11 @@ class Weather:
             self.drift(dt, now)
         elif kind == "bugs":  # 꽃은 동물 뒤
             self.garden(dt, now)
+        if torch:
+            get_shape = getattr(self.surface, "cursor_shape", None)
+            shape = get_shape(torch[2]) if get_shape else None
+            draw_torch(self.surface.pixels, self.stride, torch, now, shape)
+            self.torch_pets(torch, now)
         if self.pets:  # 더미 위, 내리는 것 아래
             self.walk_pet(dt, now)
         if kind == "snow":
@@ -4628,6 +4822,8 @@ class Weather:
         """전체 화면 앱이 뜬 모니터의 조각을 숨기고, 풀리면 다시 보임. 조각이 다 숨었으면 True."""
         hide = tuple(i for i, p in enumerate(self.pieces) if on_monitor(p, self.full))
         if hide != self.hidden:
+            if getattr(self, "torch_heat", None):
+                self.torch_heat.clear()
             self.hidden = hide
             self.surface.show(self.visible, hide)
         return len(hide) == len(self.pieces)
@@ -4642,6 +4838,8 @@ class Weather:
             if self.cover():  # 다 가렸으면 숨겼을 때처럼 쉼
                 return False
         if not self.visible:
+            if getattr(self, "torch_heat", None):
+                self.torch_heat.clear()
             return False
         if self.kind == "none" and not self.pets:  # 그릴 게 없으면 한 번 지우고 숨겼을 때처럼 쉼(180fps 에서 29% 를 쓰던 자리)
             if not self.blank:
@@ -4661,6 +4859,7 @@ class App:
 
     def __init__(self, kind, amount, saved):
         self.fps, self.visible = saved.get("fps", FPS), True
+        self.torch_enabled = False
         self.drag = saved.get("drag", False) and not MAC
         self.sound, self.volume, self.rain_player = saved.get("sound", False), saved.get("volume", VOLUME), rain_sound.Player()
         # 판 설정의 기본: 이어서 모드의 판, 각자 모드에서 따로 정한 적 없는 모니터. 설정 창이 마지막으로 본 판 것
@@ -4698,7 +4897,9 @@ class App:
         self.mons, self.boards = overlay.monitors(), []
         for pcs in layout(self.mons, self.mon):
             s = {**self.top, **(self.mon["each"].get(pcs[0].id, {}) if self.mon["mode"] == "each" else {})}
-            self.boards.append(Weather(pcs, s["kind"], s["amount"], s["pet"], s, self.drag, self.visible))
+            b = Weather(pcs, s["kind"], s["amount"], s["pet"], s, self.drag, self.visible)
+            b.toggle_torch(self.torch_enabled)
+            self.boards.append(b)
         if not any(p.id == self.focus for b in self.boards for p in b.pieces):
             self.focus = self.boards[0].pieces[0].id
 
@@ -4791,7 +4992,7 @@ class App:
             if key == b.kind:
                 play += [None, *((caption, cid, value == getattr(b, key + "_style", "a"))
                                   for cid, value, caption in choices)]
-        return [("보이기", SHOW, self.visible),
+        return [("보이기", SHOW, self.visible), ("토치 (눈)", TORCH, self.torch_enabled),
                 None, ("장면", options), ("놀이 장면", play), None,
                 ("장면 강도", [("%d%%" % p, cid, p == b.amount) for cid, p in AMOUNTS.items()]),
                 ("부드러움", [("%dfps" % n, cid, n == self.fps) for cid, n in FPS_IDS.items()]),
@@ -4805,6 +5006,11 @@ class App:
                 ("끝내기", EXIT, False)]
 
     def handle(self, cid):
+        if cid == TORCH:
+            self.torch_enabled = not self.torch_enabled
+            for board in self.boards:
+                board.toggle_torch(self.torch_enabled)
+            return  # 도구 사용은 임시 상태 — 재실행할 때는 반드시 꺼짐
         if cid == SANTA_DANCE:
             if self.visible:
                 for board in self.targets():
@@ -4897,6 +5103,7 @@ class App:
                  "auto": startup.is_on(RUN_NAME, __file__), "fps": self.fps, "tank": b.tank, "drag": self.drag,
                  "sound": self.sound, "volume": self.volume, "mon": self.mon_state(),
                  "show_hotkey": self.tray.hotkey_registered, "rain_bolt": b.rain_bolt,
+                 "torch": self.torch_enabled,
                  "snow_blizzard": b.snow_blizzard,
                  **{k: getattr(b, k, "a") for k in PLAY_STYLE_KEYS}}
         ctypes.windll.user32.AllowSetForegroundWindow(-1)  # 방금 트레이를 누른 건 이 프로세스라 앞으로 올릴 권한을 넘김
@@ -4917,7 +5124,7 @@ class App:
             elif arg.strip().isdigit() and (parse_amount(int(arg)) is not None if word in ("amount", "volume") else
                                             word in TANK and parse_tank(word, int(arg)) is not None):
                 self.commands.put((word, int(arg)))
-            elif word.strip().isdigit() and int(word) in (*VISIBLE_KINDS, *FPS_IDS, *PETS, *PLAY_STYLE_IDS, DRAG, SOUND, SHOW, AUTOSTART, EXIT, RAIN_BOLT, SANTA_DANCE):
+            elif word.strip().isdigit() and int(word) in (*VISIBLE_KINDS, *FPS_IDS, *PETS, *PLAY_STYLE_IDS, DRAG, SOUND, SHOW, AUTOSTART, EXIT, RAIN_BOLT, SANTA_DANCE, TORCH):
                 self.commands.put(int(word))
 
     def poll(self):
@@ -4978,7 +5185,7 @@ def check():
         assert all(aquarium_scene._jelly_loop(i) is not None for i in (0, 1))
         print(f"Packaged assets loaded: {len(motions)} classic motion clips and 2 jellyfish clips")
     assert not set(PLAY_STYLE_IDS).intersection((*KINDS, *FPS_IDS, *VOLUMES, *AMOUNTS, *PETS,
-                                                  SHOW, PANEL, DRAG, SOUND, RAIN_BOLT, SANTA_DANCE, SNOW_BLIZZARD, AUTOSTART, EXIT))
+                                                  SHOW, PANEL, DRAG, SOUND, RAIN_BOLT, SANTA_DANCE, TORCH, SNOW_BLIZZARD, AUTOSTART, EXIT))
     assert board_settings({"aquarium_style": "b", "faucet_style": "a"}) == {
         "aquarium_style": "b", "faucet_style": "a"}
     assert board_settings({"aquarium_style": ["b"], "faucet_style": True}) == {}
@@ -6241,8 +6448,7 @@ def check():
     assert all(parse_amount(a) is None for a in (101, -1, True, "x", [1], None, 2.5))
     assert amount_arg("normal") == 50 and amount_arg("7") == 7
     assert {20, 50, 100} <= set(AMOUNTS.values()), "예전 세 단계가 메뉴 칸에 있음"
-    ids = [*AMOUNTS, *FPS_IDS, SHOW, *PETS, DRAG, PANEL, AUTOSTART, EXIT, *KINDS, SOUND, *VOLUMES,
-           RAIN_BOLT, SANTA_DANCE, SNOW_BLIZZARD, *PLAY_STYLE_IDS]
+    ids = [*AMOUNTS, *FPS_IDS, SHOW, *PETS, DRAG, PANEL, AUTOSTART, EXIT, *KINDS, SOUND, *VOLUMES, RAIN_BOLT, SANTA_DANCE, TORCH, SNOW_BLIZZARD, *PLAY_STYLE_IDS]
     assert len(ids) == len(set(ids)), "메뉴 id 가 겹치지 않음"
     assert FPS in FPS_IDS.values()
     assert max(FPS_IDS.values()) == 120, "180 은 뺐음"
@@ -6250,6 +6456,7 @@ def check():
     check_settings()
     check_blizzard()
     check_monitors()
+    check_torch()
     from types import SimpleNamespace
     z = SimpleNamespace(pets={}, w=300)
     Weather.handle(z, 24)
@@ -6656,6 +6863,206 @@ def check_faucet(style="a"):
     assert a.tap_px is None and a.tap_zero is None, "딴 종류로 가면 화면 크기 버퍼를 돌려줌"
 
 
+def check_torch():
+    """토치 회귀: 기존 적설/물기, 절대 좌표·DPI, 생명주기·펫·그리기."""
+    def bank(h=12.0, base=40, width=400):
+        p = Pile(width, [base] * width)
+        p.h = [h] * width
+        p.thaw_zones = [1.0] * width
+        return p
+
+    height, cx, cy = 300, 120, 248
+    normal, heated, high = bank(), bank(), bank()
+    natural = MELT_PER_SEC * SETTLE_SEC
+
+    def warm(p, x, y, left=0, right=400, sec=.25, melt=natural):
+        heat = {}
+        p.warm(heat, x, y, TORCH_RADIUS, left, right, height, sec)
+        p.settle(melt, heat)
+
+    normal.settle(natural)
+    warm(heated, cx, cy)
+    warm(high, cx, cy - 100)
+    assert heated.h[cx] < heated.h[cx + 40] < heated.h[cx + 80] < normal.h[cx], "거리 감쇠"
+    assert heated.h[cx - 40] == heated.h[cx + 40], "좌우 대칭"
+    assert heated.h[cx + 88:] == normal.h[cx + 88:] and high.h == normal.h, "반경·높이 밖은 자연 해빙만"
+    floor, clipped = bank(base=0), bank()
+    warm(floor, cx, cy)
+    assert heated.h[cx] < floor.h[cx] < normal.h[cx], "작업 표시줄의 실제 눈 표면 거리"
+    warm(clipped, cx, cy, right=140)
+    assert clipped.h[:140] == heated.h[:140] and clipped.h[140:] == normal.h[140:], "가상 이음새는 건너지 않음"
+    hail = bank()
+    hail.thaw_zones = None
+    warm(hail, cx, cy)
+    assert all(abs(v - 12 * (1 - natural)) < 1e-9 for v in hail.h), "눈 이외의 더미는 기존 해빙 그대로"
+
+    wet = bank(1.4)
+    warm(wet, 0, 259)
+    assert 0 < len(wet.thaw_spots) <= SNOW_WET_LIMIT and min(wet.h) >= 0
+    assert all(x < TORCH_RADIUS and support == 40 for x, _, support in wet.thaw_spots), "가장자리 물기도 기존 버킷으로"
+    pixels = bytearray(400 * height * 4)
+    dew = [disc(1.05, .35, a, (176, 208, 237), (124, 155, 192)) for a in (15, 24, 36, 49, 63, 76)]
+    wet.thaw_spots = snow_dew(pixels, 400 * 4, 400, height, wet.h, wet.base, wet.thaw_spots, .1, dew)
+    assert wet.thaw_spots and any(pixels), "토치로 녹은 눈도 기존 물기 그림을 실제로 냄"
+    warm(wet, cx, cy, sec=.1, melt=2.0)
+    assert min(wet.h) == 0 and len(wet.thaw_spots) <= SNOW_WET_LIMIT
+
+    # 실제 화면 순서와 판 순서를 뒤집고 높이도 다르게. 화면 사이 빈 곳과 숨긴 조각에는 토치가 없음.
+    a = Piece("a", -200, -30, 200, 180, 0, False)
+    b = Piece("b", 0, 50, 100, 100, 0, True)
+    pieces = [b, a]
+    w, h, pos = canvas(pieces)
+    assert torch_pane(pieces, pos, (), (-200, -30)) == (1, 100, 0, (100, 0, 300, 180))
+    assert torch_pane(pieces, pos, (), (0, 50)) == (0, 0, 80, (0, 80, 100, 180))
+    assert torch_pane(pieces, pos, (), (0, 49)) is None
+    assert torch_pane(pieces, pos, (1,), (-200, -30)) is None
+    assert torch_pane([a], [(0, 0)], (), (0, 50)) is None
+    assert torch_pane(pieces, pos, (), None) is None
+
+    board = Weather.__new__(Weather)
+    board.kind, board.visible, board.pieces, board.torch_positions, board.hidden = "snow", True, pieces, pos, ()
+    board.torch_heat = {}
+    board.w, board.h, board.strip_h, board.pile = w, h, PILE_STRIP, bank(30, 0, w)
+    board.pets = {}
+    cursor = [(-80, 120)]
+    reads = []
+    board.surface = types.SimpleNamespace(cursor_screen=lambda: (reads.append(1), cursor[0])[1],
+                                          pane_dpi=lambda i: (96, 192)[i])
+    assert board.sample_torch(.01) is None and not reads, "꺼진 토치는 포인터 조회조차 안 함"
+    board.toggle_torch(True)
+    target = board.sample_torch(.02)
+    assert target == (220, 150, 192, (100, 0, 300, 180))
+    assert board.torch_heat[220] == .02 and min(board.torch_heat) == 100
+    cursor[0] = (10, 140)
+    assert board.sample_torch(.03) == (10, 170, 96, (0, 80, 100, 180))
+    assert board.torch_heat[220] == .02 and board.torch_heat[10] > 0
+    before = dict(board.torch_heat)
+    board.hidden = (0,)
+    assert board.sample_torch(.04) is None and board.torch_heat == before
+    board.hidden = ()
+    board.visible = False
+    assert board.sample_torch(.1) is None
+    board.visible, board.kind = True, "rain"
+    assert board.sample_torch(.1) is None
+    board.toggle_torch(False)
+    assert not board.torch_heat
+    other = Weather.__new__(Weather)
+    other.torch_heat = {}
+    app = types.SimpleNamespace(torch_enabled=False, boards=[board, other])
+    App.handle(app, TORCH)
+    assert app.torch_enabled and all(p.torch_enabled for p in app.boards)
+    App.handle(app, TORCH)
+    assert not any(p.torch_enabled for p in app.boards) and not app.torch_enabled
+    app.commands = queue.Queue()
+    App.read_panel(app, types.SimpleNamespace(stdout=[f"{TORCH}\n", "999\n"]))
+    assert app.commands.get_nowait() == TORCH and app.commands.empty()
+
+    if not MAC:  # Win32 호출을 흉내 내서 실패·음수 좌표·64비트 창 핸들·DPI 갈래를 검사
+        import surface
+        from ctypes import wintypes
+        real = surface.user32
+        def cursor_at(ptr):
+            pt = ctypes.cast(ptr, ctypes.POINTER(wintypes.POINT)).contents
+            pt.x, pt.y = -1250, 660
+            return 1
+        try:
+            surface.user32 = types.SimpleNamespace(GetCursorPos=cursor_at,
+                                                  GetDpiForWindow=lambda hwnd: 144 if hwnd.value == 0x100000001 else 192)
+            native = types.SimpleNamespace(_panes=[[0x100000001], [2]])
+            assert surface.Surface.cursor_screen(native) == (-1250, 660)
+            assert surface.Surface.pane_dpi(native, 0) == 144 and surface.Surface.pane_dpi(native, 1) == 192
+            surface.user32 = types.SimpleNamespace(GetCursorPos=lambda ptr: 0)
+            assert surface.Surface.cursor_screen(native) is None and surface.Surface.pane_dpi(native, 0) == 96
+        finally:
+            surface.user32 = real
+
+    board.kind, board.visible = "snow", True
+    board.toggle_torch(True)
+    # 같은 1초를 30/60/120 fps에서 모아 한 번 정산하면 같은 높이.
+    cursor[0] = (-80, 120)
+    results = []
+    for fps in (30, 60, 120):
+        board.torch_heat.clear()
+        for _ in range(fps):
+            board.sample_torch(1 / fps)
+        p = bank(30, 0, w)
+        p.settle(natural, board.torch_heat)
+        results.append(p.h)
+    assert all(max(abs(a - b) for a, b in zip(results[0], r)) < 1e-10 for r in results[1:])
+
+    # 실제 프레임 경로: 0.25초마다만 Pile.settle, 다음 프레임의 물기는 같은 pile 에 남음.
+    board.w, board.h, board.stride, board.rise = 300, 180, 1200, 0
+    board.pile, board.strip_h = bank(12, 0, 300), PILE_STRIP
+    board.base = board.pile.base
+    board.strip = bytes(board.stride * board.strip_h)
+    board.next_base, board.fall, board.last_settle, board.full_clear = None, None, 0.0, True
+    board.on_top, board.torch_heat = False, {}
+    draws = []
+    board.render_pile = lambda: draws.append(1)
+    board.wind = lambda now: 0
+    board.snow = lambda dt, now: None
+    board.surface.pixels = bytearray(board.stride * board.h)
+    board.surface.clear = lambda top=0: board.surface.pixels.__setitem__(slice(None), bytes(len(board.surface.pixels)))
+    board.surface.present = lambda: None
+    board.surface.cursor_shape = lambda dpi: frozenset((x, y) for y in range(10) for x in range(y // 2 + 1))
+    board.frame(0.1, .1)
+    assert not draws and board.torch_heat and any(board.surface.pixels)
+    board.frame(0.1, .25)
+    assert len(draws) == 1 and not board.torch_heat and board.pile.h[220] < board.pile.h[20]
+    board.frame(.01, .26)
+    assert board.torch_heat
+    board.hidden, board.full = (), ((a.left, a.top, a.left + a.w, a.top + a.h),)
+    board.surface.show = lambda *args: None
+    board.cover()
+    assert not board.torch_heat and 1 in board.hidden
+
+    # 불꽃 움직임·배율·premultiplied BGRA·조각 밖의 버퍼 보존.
+    arrow = frozenset((x, y) for y in range(18) for x in range(y // 2 + 1))
+    beam = frozenset((x, y) for y in range(-7, 8) for x in range(-5, 6)
+                     if abs(y) == 7 or x == 0)
+    ring = frozenset((x, y) for y in range(-4, 5) for x in range(-4, 5)
+                     if abs(x) == 4 or abs(y) == 4)
+    assert len(set(torch_contour_frames(arrow, 96))) == TORCH_FRAMES
+    for dpi in (96, 144, 192):
+        for shape in (arrow, beam, ring):
+            buf = bytearray(100 * 100 * 4)
+            draw_torch(buf, 400, (50, 50, dpi, (0, 0, 100, 100)), .16, shape)
+            alphas = lambda x, y: buf[((50 + y) * 100 + 50 + x) * 4 + 3]
+            assert all(not alphas(x, y) for x, y in shape)
+            # The edge must touch the glyph, including the I-beam's inward open sides.
+            assert any(alphas(x + dx, y + dy) for x, y in shape
+                       for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                       if (x + dx, y + dy) not in shape)
+            if shape == ring:
+                assert not any(alphas(x, y) for x in range(-3, 4) for y in range(-3, 4))
+            assert all(max(buf[i:i+3]) <= buf[i+3] for i in range(0, len(buf), 4))
+    clipped = bytearray(100 * 100 * 4)
+    draw_torch(clipped, 400, (49, 50, 192, (0, 10, 50, 100)), .1, beam)
+    assert any(clipped) and not any(clipped[:10 * 400])
+    assert all(not any(clipped[y*400+200:(y+1)*400]) for y in range(100))
+    invisible = bytearray(100 * 100 * 4)
+    draw_torch(invisible, 400, (50, 50, 96, (0, 0, 100, 100)), .16, None)
+    assert not any(invisible)
+    bg = bytearray(pixel((220, 220, 220), 255) * 10000)
+    draw_torch(bg, 400, (50, 50, 96, (0, 0, 100, 100)), .1, arrow)
+    assert all(a == 255 for a in bg[3::4])
+
+    seen = []
+    def avatar(name, box, **state):
+        return types.SimpleNamespace(box=lambda: box, watch=lambda *args: seen.append(name),
+                                     **({"held": None, "air": 0, "under": False, "state": "stand"} | state))
+    board.pets = {
+        "near": avatar("near", (215, 145, 20, 20)),
+        "held": avatar("held", (215, 145, 20, 20), held=(5, 5)),
+        "air": avatar("air", (215, 145, 20, 20), air=3),
+        "dance": avatar("dance", (215, 145, 20, 20), state="dance"),
+        "hidden": avatar("hidden", (20, 145, 20, 20)),
+        "far": avatar("far", (290, 0, 10, 10)),
+    }
+    board.torch_pets((220, 150, 96, (100, 0, 300, 180)), 1)
+    assert seen == ["near"], "다른 조각·멀리·집거나 떨어지는 펫·춤은 반응하지 않음"
+
+
 def check_settings():
     """설정 파일: 이상한 값은 버리고, 남긴 것은 그대로 다시 읽힘."""
     global SETTINGS
@@ -7001,6 +7408,12 @@ def panel():
     blizzard_box.grid(row=len(TANK) + 2, column=0, sticky="w", pady=(px(6), 0))
     blizzard_note = ttk.Label(bars, text="기존 100%의 약 3배", style="Meta.TLabel")
     blizzard_note.grid(row=len(TANK) + 2, column=1, columnspan=2, sticky="w", padx=(px(10), 0), pady=(px(6), 0))
+
+    torch_var = tk.BooleanVar()
+    loads.append(lambda s: torch_var.set(s.get("torch", False)))
+    torch_box = ttk.Checkbutton(bars, text="토치 (커서로 눈 녹이기)", variable=torch_var,
+                                command=lambda: send(TORCH))
+    torch_box.grid(row=len(TANK) + 3, column=0, columnspan=3, sticky="w", pady=(px(6), 0))
 
     smooth = ttk.Frame(advanced)
     smooth.grid(row=0, column=0, sticky="ew", pady=(0, px(8)))

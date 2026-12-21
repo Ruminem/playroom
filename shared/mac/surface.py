@@ -7,6 +7,7 @@ present 할 때마다 다른 버퍼를 가리킨다 — 쓰는 쪽은 매 프레
 ponytail: 1배 버퍼를 레티나에 키워 보인다. 흐려 보이면 backingScaleFactor 배로 키우면 됨(CPU 도 그만큼)
 """
 import ctypes as C
+import math
 
 from cocoa import Rect, Point, Size, cls, drain, main_screen, pool, pump, send
 
@@ -71,6 +72,15 @@ class Surface:
         self.nbytes = width * height * 4
         self.bufs = [io_surface(width, height) for _ in range(2)]
         self._use(0)
+
+    def cursor_screen(self):
+        """Window 생성과 같은 주 화면 왼쪽 위 원점의 논리 pt."""
+        pt = send(cls("NSEvent"), "mouseLocation", restype=Point)
+        frame, _ = main_screen()
+        return math.floor(pt.x), math.floor(frame.s.h - pt.y)
+
+    def pane_dpi(self, index):
+        return 96  # 버퍼는 1pt=1px. 레티나 backing scale 을 다시 곱하지 않음.
 
     def _use(self, i):
         self.back = i
