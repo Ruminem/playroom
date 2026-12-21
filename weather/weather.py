@@ -77,6 +77,7 @@ SNOW_LAYERS = ((0.45, (0.7, 0.9, 1.1), (16, 28), 150, 0.8, 4, 0.4, False),   # �
                (0.42, (1.3, 1.6, 2.0), (32, 52), 225, 0.9, 10, 0.7, True),   # 가운데
                (0.13, (2.4, 3.0, 3.6), (58, 88), 235, 1.8, 18, 1.0, True),   # 가까이 — 크고 번짐
                (0.03, (5.0, 6.5, 8.0), (110, 160), 120, 6.0, 30, 1.3, False))  # 눈앞 — 초점 밖처럼 크고 흐림
+SNOW_BLIZZARD_MULT = 3  # 눈 100% 의 낙하 밀도와 비교. 강도 막대 값은 바꾸지 않음.
 SNOW_NEAR = 3      # 눈앞 층 번호. 쌓인 눈 앞을 지나 화면 밑으로 빠짐
 SNOW_FLUTTER = 0.25  # 낙하 빠르기가 송이마다 이 비율만큼 오르내림 — 팔랑임
 LAND_T = (0.5, 1.1)  # 쌓인 눈에 닿은 송이가 표면에 얹혀 보이는 초. 그동안 작아지며 스밈
@@ -646,6 +647,7 @@ RETIRED_SCENES = frozenset(("hail", "storm", "fog", "aurora", "fireflies", "bugs
 VISIBLE_KINDS = {cid: (key, label) for cid, (key, label) in KINDS.items() if key not in RETIRED_SCENES}
 RAIN_BOLT = 51
 SANTA_DANCE = 52
+SNOW_BLIZZARD = 54
 PLAY_SCENES = frozenset(("aquarium", "faucet", "fireworks"))
 PLAY_STYLES = {
     "aquarium": ((71, "a", "A · 새벽 여울"), (72, "b", "B · 달빛 수조")),
@@ -2189,6 +2191,8 @@ def board_settings(data):
         ok["rain_bolt"] = data["rain_bolt"]
     if parse_amount(data.get("amount")) is not None:
         ok["amount"] = parse_amount(data["amount"])
+    if isinstance(data.get("snow_blizzard"), bool):
+        ok["snow_blizzard"] = data["snow_blizzard"]
     p = data.get("pet")  # 예전 파일은 true/false, 그다음은 동물 이름 하나("" 는 없음)
     p = ["cat"] if p is True else [] if p is False else [p] if isinstance(p, str) else p
     if isinstance(p, list):
@@ -2233,11 +2237,12 @@ class Weather:
     """판 하나 — 모니터 조각들(각자 모드면 하나)을 가로로 이은 버퍼에 날씨를 그림. 트레이·설정 창·빗소리·저장은 App."""
     # 검사는 __new__ 로 판을 만들고 쓰는 것만 채움 — 모니터 하나짜리 판의 값
     scale, span, sun_x, tall, edges, closed = 1.0, None, None, None, None, False
-    rain_bolt = False
+    rain_bolt = snow_blizzard = False
 
     def __init__(self, pieces, kind, amount, animals=(), tank=None, drag=False, visible=True):
         self.kind, self.amount, self.visible, self.pieces = kind, amount, visible, pieces
         self.rain_bolt = (tank or {}).get("rain_bolt", False)
+        self.snow_blizzard = (tank or {}).get("snow_blizzard", False)
         self.aquarium_style = (tank or {}).get("aquarium_style", "a")
         self.faucet_style = (tank or {}).get("faucet_style", "a")
         self.tank = {k: (tank or {}).get(k, TANK[k][1]) for k in TANK}  # 어항 막대. 어항이 아닐 때 바꿔도 남겨 둠
@@ -2338,6 +2343,11 @@ class Weather:
         """이 판에 온 명령 — 종류·양·어항 막대·동물·집기·보이기. 저장·소리·설정 창은 App 이 함."""
         if isinstance(cid, tuple):  # 설정 창의 막대 값 — 양이나 어항 막대. 끄는 동안에도 0.1초마다 옴
             key, value = cid
+            if key == "snow_blizzard":
+                if self.kind == "snow" and value != self.snow_blizzard:
+                    self.snow_blizzard = value
+                    self.retune()  # 쌓인 눈과 기존 눈송이는 초기화하지 않음
+                return
             if key not in TANK:
                 self.amount = value
             else:
@@ -4280,6 +4290,8 @@ class Weather:
         버림. 설정 창이 막대를 끄는 동안 0.1초마다 부름. 불꽃놀이·뇌우 번개는 그릴 때 양을 바로 읽어 할 게 없음."""
         n, kind, layer = count(self.amount, self.scale), self.kind, lambda layers, k: [round(n * k * l[0]) for l in layers]
         if kind == "snow":
+            if self.snow_blizzard:
+                n = count(100, self.scale) * SNOW_BLIZZARD_MULT
             self.flakes = refit(self.flakes, layer(SNOW_LAYERS, 1), lambda li: self.new_flake(li, False))
         elif kind in RAINY:
             mult = RAIN_MULT * (STORM_MULT if kind == "storm" else 1)
@@ -4652,7 +4664,8 @@ class App:
         self.drag = saved.get("drag", False) and not MAC
         self.sound, self.volume, self.rain_player = saved.get("sound", False), saved.get("volume", VOLUME), rain_sound.Player()
         # 판 설정의 기본: 이어서 모드의 판, 각자 모드에서 따로 정한 적 없는 모니터. 설정 창이 마지막으로 본 판 것
-        pick = board_settings({"kind": kind, "rain_bolt": saved.get("rain_bolt", False)})
+        pick = board_settings({"kind": kind, "rain_bolt": saved.get("rain_bolt", False),
+                               "snow_blizzard": saved.get("snow_blizzard", False)})
         self.top = {**pick, "amount": amount, "pet": saved.get("pet", []),
                     **{k: saved[k] for k in (*TANK, *PLAY_STYLE_KEYS) if k in saved}}
         # 모니터 설정. 예전 설정 파일엔 없음 — 각자 모드에 켠 모니터가 없으면 주 모니터 하나라 예전과 같음
@@ -4701,6 +4714,7 @@ class App:
         def of(b):
             return {"kind": b.kind, "amount": b.amount, "pet": list(b.pets), **b.tank,
                     "rain_bolt": getattr(b, "rain_bolt", False),
+                    "snow_blizzard": b.snow_blizzard,
                     **{k: getattr(b, k, "a") for k in PLAY_STYLE_KEYS}}
         self.top = of(self.focus_board())
         if self.mon["mode"] == "each":
@@ -4729,6 +4743,7 @@ class App:
             for b in self.boards if m["sync"] else ():  # 켜면 설정 창이 보던 판의 날씨·동물을 다른 판에 그대로
                 if b is not src:
                     b.kind, b.amount, b.tank = src.kind, src.amount, dict(src.tank)
+                    b.snow_blizzard = src.snow_blizzard
                     for key in PLAY_STYLE_KEYS:
                         setattr(b, key, getattr(src, key, "a"))
                     b.pets = {k: b.pets.get(k) or PET_CLASS[k](b.w) for k in PET_CLASS if k in src.pets}
@@ -4769,6 +4784,8 @@ class App:
         options = [(label, cid, key == b.kind) for cid, (key, label) in VISIBLE_KINDS.items() if key not in PLAY_SCENES]
         if b.kind == "rain":
             options.extend((None, ("번개", RAIN_BOLT, getattr(b, "rain_bolt", False))))
+        elif b.kind == "snow":
+            options.extend((None, ("폭설", SNOW_BLIZZARD, b.snow_blizzard)))
         play = [(label, cid, key == b.kind) for cid, (key, label) in KINDS.items() if key in PLAY_SCENES]
         for key, choices in PLAY_STYLES.items():
             if key == b.kind:
@@ -4808,6 +4825,13 @@ class App:
             else:
                 for b in self.targets():
                     b.handle(cid)
+        elif cid == SNOW_BLIZZARD:
+            b = self.focus_board()
+            if b.kind != "snow":
+                return
+            enabled = not b.snow_blizzard  # 같이 보기에서는 각 판을 뒤집지 않고 같은 상태로 맞춤
+            for target in self.targets():
+                target.handle(("snow_blizzard", enabled))
         elif cid == PANEL:
             self.open_panel()
             return
@@ -4873,6 +4897,7 @@ class App:
                  "auto": startup.is_on(RUN_NAME, __file__), "fps": self.fps, "tank": b.tank, "drag": self.drag,
                  "sound": self.sound, "volume": self.volume, "mon": self.mon_state(),
                  "show_hotkey": self.tray.hotkey_registered, "rain_bolt": b.rain_bolt,
+                 "snow_blizzard": b.snow_blizzard,
                  **{k: getattr(b, k, "a") for k in PLAY_STYLE_KEYS}}
         ctypes.windll.user32.AllowSetForegroundWindow(-1)  # 방금 트레이를 누른 건 이 프로세스라 앞으로 올릴 권한을 넘김
         try:
@@ -4887,6 +4912,8 @@ class App:
             if word == "mon":
                 if mon_line(arg):
                     self.commands.put(mon_line(arg))
+            elif word == "snow_blizzard" and arg.strip() in ("0", "1"):
+                self.commands.put((word, arg.strip() == "1"))
             elif arg.strip().isdigit() and (parse_amount(int(arg)) is not None if word in ("amount", "volume") else
                                             word in TANK and parse_tank(word, int(arg)) is not None):
                 self.commands.put((word, int(arg)))
@@ -4951,7 +4978,7 @@ def check():
         assert all(aquarium_scene._jelly_loop(i) is not None for i in (0, 1))
         print(f"Packaged assets loaded: {len(motions)} classic motion clips and 2 jellyfish clips")
     assert not set(PLAY_STYLE_IDS).intersection((*KINDS, *FPS_IDS, *VOLUMES, *AMOUNTS, *PETS,
-                                                  SHOW, PANEL, DRAG, SOUND, RAIN_BOLT, SANTA_DANCE, AUTOSTART, EXIT))
+                                                  SHOW, PANEL, DRAG, SOUND, RAIN_BOLT, SANTA_DANCE, SNOW_BLIZZARD, AUTOSTART, EXIT))
     assert board_settings({"aquarium_style": "b", "faucet_style": "a"}) == {
         "aquarium_style": "b", "faucet_style": "a"}
     assert board_settings({"aquarium_style": ["b"], "faucet_style": True}) == {}
@@ -6214,12 +6241,14 @@ def check():
     assert all(parse_amount(a) is None for a in (101, -1, True, "x", [1], None, 2.5))
     assert amount_arg("normal") == 50 and amount_arg("7") == 7
     assert {20, 50, 100} <= set(AMOUNTS.values()), "예전 세 단계가 메뉴 칸에 있음"
-    ids = [*AMOUNTS, *FPS_IDS, SHOW, *PETS, DRAG, PANEL, AUTOSTART, EXIT, *KINDS, SOUND, *VOLUMES, RAIN_BOLT]
+    ids = [*AMOUNTS, *FPS_IDS, SHOW, *PETS, DRAG, PANEL, AUTOSTART, EXIT, *KINDS, SOUND, *VOLUMES,
+           RAIN_BOLT, SANTA_DANCE, SNOW_BLIZZARD, *PLAY_STYLE_IDS]
     assert len(ids) == len(set(ids)), "메뉴 id 가 겹치지 않음"
     assert FPS in FPS_IDS.values()
     assert max(FPS_IDS.values()) == 120, "180 은 뺐음"
     assert list(PETS.values()) == list(PET_CLASS) == list(PET_NAMES)
     check_settings()
+    check_blizzard()
     check_monitors()
     from types import SimpleNamespace
     z = SimpleNamespace(pets={}, w=300)
@@ -6670,6 +6699,64 @@ def check_settings():
         SETTINGS = real
 
 
+def check_blizzard():
+    """눈에만 적용하고, 토글·재시작 뒤에도 일반 강도와 쌓인 눈은 그대로."""
+    app = App.__new__(App)
+    board = Weather.__new__(Weather)
+    board.kind, board.amount, board.flakes = "snow", 13, []
+    board.w, board.h = 1920, 1080
+    board.pile = types.SimpleNamespace(h=[3.0] * board.w)
+    board.pets, board.tank = {}, {}
+    board.pieces = [types.SimpleNamespace(id="A")]
+    other = Weather.__new__(Weather)
+    other.kind, other.amount, other.flakes = "snow", 100, []
+    other.w, other.h = board.w, board.h
+    other.pets, other.tank = {}, {}
+    other.pieces = [types.SimpleNamespace(id="B")]
+    app.boards, app.focus = [board, other], "A"
+    app.mon = {"mode": "each", "on": ["A", "B"], "order": [], "sync": False, "each": {}}
+    app.commands = queue.Queue()
+    app.fps, app.drag, app.sound, app.volume = FPS, False, False, VOLUME
+    board.retune()
+    initial = {id(f) for f in board.flakes}
+    pile = board.pile.h
+    App.read_panel(app, types.SimpleNamespace(stdout=["snow_blizzard 1\n", "snow_blizzard 2\n",
+                                                      "snow_blizzard true\n"]))
+    assert list(app.commands.queue) == [("snow_blizzard", True)]
+    global SETTINGS
+    real = SETTINGS
+    with tempfile.TemporaryDirectory() as tmp:
+        SETTINGS = Path(tmp) / "weather.json"
+        try:
+            app.handle(app.commands.get_nowait())
+            assert len(board.flakes) == 927 and initial <= {id(f) for f in board.flakes}
+            assert board.amount == 13 and board.pile.h is pile and not other.snow_blizzard
+            saved = load_settings()
+            assert saved["snow_blizzard"] and saved["amount"] == 13
+            assert saved["monitors"]["each"]["A"]["snow_blizzard"] is True
+            assert saved["monitors"]["each"]["B"]["snow_blizzard"] is False
+            # Tray toggle with mixed states aligns the boards instead of inverting each.
+            app.mon["sync"] = True
+            app.handle(SNOW_BLIZZARD)
+            assert not board.snow_blizzard and not other.snow_blizzard
+            assert {id(f) for f in board.flakes} == initial and board.pile.h is pile
+            app.handle(SNOW_BLIZZARD)
+            assert board.snow_blizzard and other.snow_blizzard
+            assert len(other.flakes) == 927
+            board.scale = 2.0
+            board.retune()
+            assert len(board.flakes) == 1854
+            board.kind, board.drops = "rain", []
+            board.retune()
+            drops = list(board.drops)
+            app.handle(("snow_blizzard", False))
+            assert board.snow_blizzard and board.drops == drops
+            assert board_settings({"snow_blizzard": 1}) == {}
+            assert not Weather.__new__(Weather).snow_blizzard
+        finally:
+            SETTINGS = real
+
+
 def check_monitors():
     """모니터 목록 → 판 조각: 1px 꼼수·작업 표시줄 띠·켠 모니터·잇는 순서·밑변 맞춤, 설정 창 모니터 칸."""
     A = ("A", (0, 0, 1920, 1080), (0, 0, 1920, 1040), True)  # 작업 표시줄이 밑에
@@ -6882,6 +6969,8 @@ def panel():
         scale = ttk.Scale(bars, from_=0, to=top, variable=val, command=show)
 
         def jump(e):  # 볼륨 막대처럼 누른 자리로 바로 감 (ttk 기본은 한 칸씩)
+            if scale.instate(["disabled"]):
+                return "break"
             val.set(max(0.0, min(top, e.x / max(1, scale.winfo_width()) * top)))
             show()
 
@@ -6904,6 +6993,14 @@ def panel():
     lightning_box = ttk.Checkbutton(bars, text="번개", variable=rain_bolt_var,
                                    command=lambda: send(RAIN_BOLT))
     lightning_box.grid(row=len(TANK) + 2, column=0, columnspan=3, sticky="w", pady=(px(6), 0))
+
+    blizzard_var = tk.BooleanVar()
+    loads.append(lambda s: blizzard_var.set(s.get("snow_blizzard", False)))
+    blizzard_box = ttk.Checkbutton(bars, text="폭설", variable=blizzard_var, style="Toolbutton",
+                                  command=lambda: (send("snow_blizzard", int(blizzard_var.get())), fit()))
+    blizzard_box.grid(row=len(TANK) + 2, column=0, sticky="w", pady=(px(6), 0))
+    blizzard_note = ttk.Label(bars, text="기존 100%의 약 3배", style="Meta.TLabel")
+    blizzard_note.grid(row=len(TANK) + 2, column=1, columnspan=2, sticky="w", padx=(px(10), 0), pady=(px(6), 0))
 
     smooth = ttk.Frame(advanced)
     smooth.grid(row=0, column=0, sticky="ew", pady=(0, px(8)))
@@ -7054,6 +7151,10 @@ def panel():
         for wd in (*volume_bar, boxes["sound"]):
             wd.grid() if kind.get() in SOUNDY else wd.grid_remove()
         lightning_box.grid() if kind.get() == "rain" else lightning_box.grid_remove()
+        snow = kind.get() == "snow"
+        for wd in (blizzard_box, blizzard_note):
+            wd.grid() if snow else wd.grid_remove()
+        strength[1].state(["disabled" if snow and blizzard_var.get() else "!disabled"])
         root.update_idletasks()
         w, h = root.winfo_reqwidth(), root.winfo_reqheight()
         l, r, b, at = shown["l"], shown["r"], shown["b"], shown["at"]
