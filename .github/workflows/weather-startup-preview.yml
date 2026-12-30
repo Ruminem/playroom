@@ -1,0 +1,90 @@
+name: Weather startup preview
+on:
+  push:
+    branches: [preview/weather-startup-path-20261231]
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Source regression checks
+        run: |
+          python shared/startup.py
+          if ($LASTEXITCODE) { throw 'startup check failed' }
+          python launcher/launcher.py --check
+          if ($LASTEXITCODE) { throw 'launcher check failed' }
+          python weather/pet.py
+          if ($LASTEXITCODE) { throw 'pet check failed' }
+          python weather/weather.py --check
+          if ($LASTEXITCODE) { throw 'Weather source check failed' }
+      - name: Build standalone Windows executable
+        run: |
+          python -m pip install "pyinstaller>=6.16"
+          if ($LASTEXITCODE) { throw 'PyInstaller installation failed' }
+          python -m PyInstaller --noconfirm --onefile --windowed --log-level WARN --name weather --python-option 'X utf8' --paths "$PWD/shared" --distpath dist --workpath build --specpath build --add-data "$PWD/weather/aquarium_assets;aquarium_assets" --add-data "$PWD/weather/classic_assets;classic_assets" weather/weather.py
+          if ($LASTEXITCODE) { throw 'Build failed' }
+      - name: Frozen EXE regression checks
+        run: |
+          Copy-Item dist/weather.exe 'dist/weather-20261231-startup-fix (1).exe'
+          # A sibling weather.exe is deliberately present. Current executable must still win.
+          $p = Start-Process 'dist/weather-20261231-startup-fix (1).exe' -ArgumentList '--check' -PassThru -RedirectStandardOutput renamed.out -RedirectStandardError renamed.err
+          $null = $p.Handle
+          if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; throw 'Renamed EXE self-check timed out' }
+          Get-Content renamed.out, renamed.err
+          if ($p.ExitCode -ne 0 -or -not (Select-String -Quiet 'Frozen startup target verified:.*weather-20261231-startup-fix \(1\).exe' renamed.out) -or -not (Select-String -Quiet '자체 점검 통과' renamed.out)) { throw 'Renamed EXE self-check failed' }
+          Remove-Item -LiteralPath 'dist/weather-20261231-startup-fix (1).exe'
+          $p = Start-Process dist/weather.exe -ArgumentList '--check' -PassThru -RedirectStandardOutput check.out -RedirectStandardError check.err
+          $null = $p.Handle
+          if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; throw 'EXE self-check timed out' }
+          Get-Content check.out, check.err
+          if ($p.ExitCode -ne 0 -or -not (Select-String -Quiet '자체 점검 통과' check.out)) { throw "EXE self-check failed ($($p.ExitCode))" }
+      - name: Start EXE and verify both global hotkeys
+        run: |
+          Add-Type -Namespace U -Name W -MemberDefinition @'
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string n);
+          [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
+          [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+          '@
+          $p = Start-Process dist/weather.exe -ArgumentList '--kind snow' -PassThru
+          try {
+            $h = [IntPtr]::Zero
+            for ($i=0; $i -lt 30 -and $h -eq [IntPtr]::Zero; $i++) {
+              Start-Sleep 1
+              $h = [U.W]::FindWindow('PlayroomWeatherTray', 'PlayroomWeatherTray')
+            }
+            if ($h -eq [IntPtr]::Zero) { throw 'Weather tray did not start' }
+            Start-Sleep 2
+            foreach ($vk in @(0x78,0x79)) {
+              if ([U.W]::RegisterHotKey([IntPtr]::Zero, 101, 0x4007, $vk)) {
+                [U.W]::UnregisterHotKey([IntPtr]::Zero,101) | Out-Null
+                throw "Expected Weather to own shortcut $vk"
+              }
+              if ([Runtime.InteropServices.Marshal]::GetLastWin32Error() -ne 1409) { throw "Unexpected RegisterHotKey error for $vk" }
+            }
+            Write-Host 'F9 and F10 both registered by running EXE.'
+          } finally {
+            $stop = Start-Process dist/weather.exe -ArgumentList '--stop' -PassThru -Wait
+            if (-not $p.WaitForExit(15000)) { Stop-Process -Id $p.Id -Force; throw 'Weather did not stop cleanly' }
+          }
+          foreach ($vk in @(0x78,0x79)) {
+            if (-not [U.W]::RegisterHotKey([IntPtr]::Zero, 101, 0x4007, $vk)) { throw "Shortcut $vk did not release" }
+            [U.W]::UnregisterHotKey([IntPtr]::Zero,101) | Out-Null
+          }
+          Get-FileHash dist/weather.exe -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weather-startup-windows
+          path: dist/weather.exe
+          if-no-files-found: error
+          retention-days: 7
