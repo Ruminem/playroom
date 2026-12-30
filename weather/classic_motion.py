@@ -1,4 +1,4 @@
-"""Verified source-video frames and same-character fallbacks for Weather pets."""
+"""Verified source artwork frames and same-character fallbacks for Weather pets."""
 import hashlib
 import json
 import math
@@ -53,6 +53,11 @@ def motion(pet, now):
         key = "rain_waddle" if pet.kind in ("rain", "storm") else "waddle"
     elif state == "walk" and pet.kind in ("rain", "storm"):
         key = "rain_walk"
+        # The dog has its own true walking poses. Rainy walking already travels
+        # at about twice its dry speed; replay the same gait at that cadence.
+        # An independently verified rain-specific clip would take precedence.
+        if species == "dog" and _load(species, key, pet.W, pet.H) is None and _load(species, "walk", pet.W, pet.H) is not None:
+            key, t = "walk", t * pet.RAIN_WALK_RATE
     else:
         key = "idle" if state == "stand" else state
     return species, key, t
@@ -76,7 +81,16 @@ def _load(species, clip, w, h):
     try:
         m = _manifest()[species + "." + clip]
         src = m["source"]
-        if m["status"] != "verified" or src["generator"] != "Gemini Veo" or src["mode"] != "extracted_native_frames":
+        # Existing native Veo clips retain their original provenance gate.
+        # The dog walk is a separately reviewed, eight-pose generated sprite
+        # sheet (not motion interpolated from an idle pose or a slowed run).
+        provenance = (src["generator"], src["mode"])
+        if m["status"] != "verified" or not (
+            provenance == ("Gemini Veo", "extracted_native_frames") or
+            (species, clip) == ("dog", "walk") and
+            provenance == ("OpenAI ImageGen", "extracted_pose_sheet") and
+            src.get("layout") == [4, 2] and m["frame_count"] == 8
+        ):
             return None
         if not isinstance(src["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", src["sha256"]):
             return None

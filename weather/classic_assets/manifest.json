@@ -340,6 +340,29 @@
         43,
         15
       ]
+    },
+    "dog.walk": {
+      "status": "verified",
+      "size": [
+        60,
+        39
+      ],
+      "frame_count": 8,
+      "fps": 12,
+      "loop": true,
+      "rgba_sha256": "a5e623d7e75a03c21c5c17a7a0f6e3d7b9b6b94e48303901e35444bed240c207",
+      "source": {
+        "generator": "OpenAI ImageGen",
+        "mode": "extracted_pose_sheet",
+        "sha256": "b7da54718a800e2d47e0362baeb48aba54697d22a3bc7d9e938cc64a0ae908b5",
+        "layout": [
+          4,
+          2
+        ],
+        "cell_order": "row-major",
+        "native_transform": "fixed ROI / one scale / baseline",
+        "reference": "existing dog.idle RGBA and approved Gemini Veo reference frame"
+      }
     }
   }
 }

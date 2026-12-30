@@ -90,11 +90,13 @@ def icon_rect(class_name):
 class Tray:
     """menu() 는 메뉴를 열 때마다 불린다. 항목: (글, id, 체크?) · (글, [하위 항목]) · None(구분선)."""
 
-    def __init__(self, class_name, icon_path, tip, menu, on_command, on_left=None, *, hotkey=None):
+    def __init__(self, class_name, icon_path, tip, menu, on_command, on_left=None, *, hotkey=None, extra_hotkeys=()):
         """on_left 를 주면 왼쪽 클릭은 메뉴 대신 그걸 부름(트레이 스레드에서). menu 가 None 이면 오른쪽 클릭도."""
         self.class_name, self.icon_path, self.tip = class_name, str(icon_path), tip
         self.menu, self.on_command, self.on_left = menu, on_command, on_left
         self.hotkey, self.hotkey_registered = hotkey, False
+        self.extra_hotkeys = tuple(extra_hotkeys)
+        self.registered_hotkeys = {}
         self.hwnd = None
         self.ready = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
@@ -131,9 +133,8 @@ class Tray:
         sm = user32.GetSystemMetrics(49)  # SM_CXSMICON — 배율이 반영된 작은 아이콘 크기
         self.hicon = user32.LoadImageW(None, self.icon_path, 1, sm, sm, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
         shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(self._data(NIF_MESSAGE | NIF_ICON | NIF_TIP)))
-        if self.hwnd and self.hotkey:
-            mods, vk, _ = self.hotkey
-            self.hotkey_registered = bool(user32.RegisterHotKey(self.hwnd, HOTKEY_ID, mods, vk))
+        if self.hwnd:
+            self._register_hotkeys()
         self.ready.set()
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -142,6 +143,25 @@ class Tray:
         self.hwnd = None
         self.on_command(None)
 
+    def _register_hotkeys(self):
+        # Keep the original ID for the primary shortcut; failures are independent.
+        for key_id, shortcut in enumerate((self.hotkey, *self.extra_hotkeys), HOTKEY_ID):
+            if shortcut is None:
+                continue
+            mods, vk, command = shortcut
+            if user32.RegisterHotKey(self.hwnd, key_id, mods, vk):
+                self.registered_hotkeys[key_id] = command
+        self.hotkey_registered = HOTKEY_ID in self.registered_hotkeys
+
+    def is_hotkey_registered(self, command):
+        return command in self.registered_hotkeys.values()
+
+    def _unregister_hotkeys(self, hwnd):
+        for key_id in self.registered_hotkeys:
+            user32.UnregisterHotKey(hwnd, key_id)
+        self.registered_hotkeys.clear()
+        self.hotkey_registered = False
+
     def _wndproc(self, hwnd, msg, wparam, lparam):
         if msg == WM_TRAY and self.on_left and (lparam == WM_LBUTTONUP or lparam == WM_RBUTTONUP and self.menu is None):
             self.on_left()  # 왼쪽은 따로 띄우는 창, 오른쪽은 메뉴가 있으면 메뉴
@@ -149,8 +169,8 @@ class Tray:
         if msg == WM_TRAY and lparam in (WM_LBUTTONUP, WM_RBUTTONUP):
             self._popup()
             return 0
-        if msg == WM_HOTKEY and wparam == HOTKEY_ID and self.hotkey_registered:
-            self.on_command(self.hotkey[2])
+        if msg == WM_HOTKEY and wparam in self.registered_hotkeys:
+            self.on_command(self.registered_hotkeys[wparam])
             return 0
         if msg == self.taskbar_created:
             shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(self._data(NIF_MESSAGE | NIF_ICON | NIF_TIP)))
@@ -160,9 +180,7 @@ class Tray:
             user32.DestroyWindow(hwnd)
             return 0
         if msg == WM_DESTROY:
-            if self.hotkey_registered:
-                user32.UnregisterHotKey(hwnd, HOTKEY_ID)
-                self.hotkey_registered = False
+            self._unregister_hotkeys(hwnd)
             user32.PostQuitMessage(0)
             return 0
         return user32.DefWindowProcW(hwnd, msg, wparam, lparam)

@@ -919,6 +919,7 @@ class Bird(Pet):
 class Dog(Cat):
     """고양이처럼 걷고 앉고 자며, 서 있을 땐 꼬리를 흔듦. 비나 눈이 오면 신나서 뛰어다님."""
     PRE, W, H, FOOT = "dog_", 20 * SCALE, 13 * SCALE, (4 * SCALE, 19 * SCALE)
+    RAIN_WALK_RATE = RUN / 2 / Cat.WALK_V  # match the existing rainy walking speed
     LEAP = {"up": (0.42, 22), "down": (0.42, 16)}  # 신나서 높이 붕
     DIVER, SWIM_V, PEEK = "dog", 60, 4  # 빼꼼하면 흔드는 꼬리 끝도 같이 보임
 
@@ -1048,7 +1049,55 @@ BAND = max(max(c.H for c in (Cat, Dog, Penguin)) + int(HOP_V ** 2 / (2 * GRAVITY
            BIRD_H + FLY_ALT, Rabbit.H + int(Rabbit.JUMP["run"][2] * 1.5)) + 4
 
 
+def check_dog_walk():
+    """Validate the new grounded loop through the actual Dog.draw path."""
+    clip = classic_motion._load("dog", "walk", Dog.W, Dog.H)
+    assert clip is not None, "dog.walk asset missing or corrupt"
+    frames, fps, loop, mouth = clip
+    assert len(frames) == len(set(frames)) == 8 and fps == 12 and loop and mouth is None
+    w, h = Dog.W, Dog.H
+    # All eight independent poses contact the same ground and fit the native box.
+    for frame in frames:
+        assert len(frame) == w*h*4 and any(frame[(h-1)*w*4+3::4])
+    width, height, ground = 160, 90, 7
+    sp = sprites()
+    dog = Dog(width, random.Random(1))
+    dog.go("walk", 10.)
+    dog.x = 40.
+    y = height-ground-h
+    for kind in ("none", "snow", "rain", "storm"):
+        dog.kind = kind
+        rainy = kind in ("rain", "storm")
+        speed = dog.RAIN_WALK_RATE if rainy else 1.
+        for direction in (True, False):
+            dog.right = direction
+            for i in range(len(frames)+1):
+                now = 10. + (i+.2)/(fps*speed)
+                assert classic_motion.motion(dog, now)[:2] == ("dog", "walk")
+                assert not classic_motion.uses_neutral_pose(dog, now)
+                out = bytearray(width*height*4)
+                dog.draw(out, width*4, height, sp, ground, now, rainy)
+                expected = bytearray(width*height*4)
+                for dy in range(h):
+                    for dx in range(w):
+                        sx = dx if direction else w-1-dx
+                        ix = 4*(dy*w+sx)
+                        r, g, b, a = frames[i%len(frames)][ix:ix+4]
+                        off = 4*((y+dy)*width+40+dx)
+                        expected[off:off+4] = bytes(((b*a+127)//255, (g*a+127)//255, (r*a+127)//255, a))
+                assert out == expected, (kind, direction, i)
+    # Sitting, running, sleeping, and water motions retain their existing dispatch.
+    dog.kind = "none"
+    for state, key in (("stand", "idle"), ("run", "run"), ("sit", "sit"), ("sleep", "sleep")):
+        dog.go(state, 10.)
+        assert classic_motion.motion(dog, 10.2)[:2] == ("dog", key)
+    dog.dive = 10.
+    assert classic_motion.motion(dog, 10.2)[:2] == ("dog", "dive")
+    print("Dog walk: 8 native poses, both directions, dry/snow/rain/storm and loop verified")
+
+
 def check():
+    check_dog_walk()
     for name, rows in ART.items():
         assert len(rows) == ART_H and all(len(r) == ART_W for r in rows), name
         assert rows[-1].strip(".") or name == "sleep", "발바닥이 맨 아랫줄"
