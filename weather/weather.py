@@ -7020,6 +7020,71 @@ def check_torch():
         finally:
             surface.user32 = real
 
+        # Same source bitmap, different effective cursor dimensions: accessibility
+        # size, monitor DPI, both together, and a bitmap already scaled by Windows.
+        def context(nominal, primary, base, at_96=(32, 32)):
+            return (at_96, nominal, primary, surface._effective_cursor_size(nominal, at_96, base),
+                    surface._effective_cursor_size(primary, at_96, base), base)
+        normal = context((32, 32), (32, 32), 32)
+        enlarged = context((32, 32), (32, 32), 64)
+        highdpi = context((64, 64), (32, 32), 32)
+        combined = context((64, 64), (32, 32), 64)
+        already = context((64, 64), (64, 64), 64, (64, 64))
+        cases = [
+            ((32, 32), normal, False, (32, 32)),
+            ((32, 32), enlarged, False, (64, 64)),
+            ((32, 32), highdpi, True, (64, 64)),
+            ((32, 32), combined, True, (128, 128)),
+            ((64, 64), enlarged, True, (64, 64)),
+            ((64, 64), already, True, (64, 64)),
+            ((64, 64), normal, False, (64, 64)),  # native custom cursor, don't shrink
+            ((64, 64), context((32, 32), (64, 64), 32), True, (32, 32)),
+            ((48, 48), context((48, 48), (32, 32), 32), True, (48, 48)),
+            ((48, 24), enlarged, False, (48, 24)),  # arbitrary non-system shape
+        ]
+        for raw, ctx, sys_cursor, expected in cases:
+            assert surface._cursor_draw_size(raw, ctx, sys_cursor) == expected, (raw, ctx, expected)
+        assert surface._cursor_hotspot(3, 5, (32, 32), (64, 64)) == (6, 10)
+        assert surface._cursor_hotspot(6, 10, (64, 64), (32, 32)) == (3, 5)
+        assert surface._cursor_hotspot(3, 5, (32, 32), (48, 48)) == (5, 8)
+
+        # Actual Win32 cursor handle and GDI drawing; a private 32x32
+        # monochrome cursor is created without changing the user's pointer.
+        and_bits = bytearray([255] * 128)
+        for y in range(6, 16):
+            for x in range(4, 14):
+                and_bits[y * 4 + x // 8] &= ~(128 >> (x % 8))
+        and_mask = (ctypes.c_ubyte * 128).from_buffer_copy(and_bits)
+        xor_mask = (ctypes.c_ubyte * 128)()
+        create = real.CreateCursor
+        create.argtypes = (wintypes.HINSTANCE, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                           ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+        create.restype = wintypes.HANDLE
+        destroy = real.DestroyCursor
+        destroy.argtypes = (wintypes.HANDLE,)
+        handle = create(surface.kernel32.GetModuleHandleW(None), 3, 5, 32, 32, and_mask, xor_mask)
+        assert handle, "test cursor creation failed"
+        try:
+            small = surface._cursor_ink_mask(handle, normal, 0)
+            large = surface._cursor_ink_mask(handle, enlarged, 0)
+            assert small and large, "native cursor mask unavailable"
+            assert (min(x for x,y in small), min(y for x,y in small),
+                    max(x for x,y in small), max(y for x,y in small)) == (1, 1, 10, 10)
+            assert (min(x for x,y in large), min(y for x,y in large),
+                    max(x for x,y in large), max(y for x,y in large)) == (2, 2, 21, 21)
+            assert len(large) == 4 * len(small), "2x shape must occupy four times the area"
+            # Draw the actual enlarged GDI mask through the torch renderer.
+            out = bytearray(100 * 100 * 4)
+            draw_torch(out, 400, (40, 40, 96, (0, 0, 100, 100)), .16, large)
+            alpha = lambda x,y: out[((40+y)*100 + 40+x)*4 + 3]
+            assert all(not alpha(x,y) for x,y in large), "flame must not cover enlarged cursor ink"
+            assert any(alpha(22,y) for y in range(2,22)), "flame must reach the enlarged right edge"
+            assert not any(alpha(11,y) for y in range(2,22)), "no stale 1x outline inside cursor"
+        finally:
+            surface._cursor_ink_mask.cache_clear()
+            destroy(handle)
+        print("Cursor scaling: 10 size cases, 3 hotspots, actual GDI 1x/2x and enlarged flame passed")
+
     board.kind, board.visible = "snow", True
     board.toggle_torch(True)
     # 같은 1초를 30/60/120 fps에서 모아 한 번 정산하면 같은 높이.

@@ -7,6 +7,7 @@ pixels 는 그 메모리를 바로 가리키는 memoryview 라 슬라이스 대�
 """
 import ctypes
 import time
+import winreg
 from functools import lru_cache
 from ctypes import wintypes
 
@@ -123,9 +124,85 @@ gdi32.GetObjectW.argtypes = (wintypes.HGDIOBJ, ctypes.c_int, ctypes.c_void_p)
 gdi32.SelectObject.restype = wintypes.HGDIOBJ
 
 
+# The HCURSOR bitmap can retain its original size even when Windows displays it
+# larger (accessibility pointer size or a monitor with a different DPI).
+# Query the effective size independently; never change the user's cursor settings.
+SM_CXCURSOR, SM_CYCURSOR = 13, 14
+MAX_CURSOR_SIZE = 512
+SYSTEM_CURSOR_IDS = (32512, 32513, 32514, 32515, 32516, 32631, 32642, 32643,
+                     32644, 32645, 32646, 32648, 32649, 32650, 32651, 32671, 32672)
+
+
+def _cursor_base_size():
+    """Windows accessibility pointer base size at 96 DPI, read-only fallback."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Cursors") as key:
+            value, kind = winreg.QueryValueEx(key, "CursorBaseSize")
+        if kind == winreg.REG_DWORD and 32 <= value <= 256:
+            return value
+    except OSError:
+        pass
+    return 32
+
+
+def _cursor_metrics(dpi):
+    try:
+        get = user32.GetSystemMetricsForDpi
+        get.argtypes = (ctypes.c_int, wintypes.UINT)
+        get.restype = ctypes.c_int
+        return tuple(get(metric, dpi) or 32 for metric in (SM_CXCURSOR, SM_CYCURSOR))
+    except AttributeError:
+        return tuple(user32.GetSystemMetrics(metric) or 32 for metric in (SM_CXCURSOR, SM_CYCURSOR))
+
+
+def _effective_cursor_size(metrics, at_96, base):
+    """Do not multiply again if Windows already includes the accessibility size."""
+    return tuple(max(m, (base * m + max(1, n) // 2) // max(1, n))
+                 for m, n in zip(metrics, at_96))
+
+
 @lru_cache(maxsize=12)
-def _cursor_ink_mask(handle, dpi, epoch):
-    """Return occupied cursor pixels relative to its hotspot, in physical pixels."""
+def _cursor_size_context(dpi, second):
+    # Cache the size settings for one second, independently of the cursor ink cache.
+    # Moving cursors across monitors uses that monitor's DPI immediately.
+    base = _cursor_base_size()
+    at_96 = _cursor_metrics(96)
+    target = _cursor_metrics(dpi)
+    try:
+        system_dpi = user32.GetDpiForSystem() or 96
+    except AttributeError:
+        system_dpi = 96
+    primary = _cursor_metrics(system_dpi)
+    return (at_96, target, primary, _effective_cursor_size(target, at_96, base),
+            _effective_cursor_size(primary, at_96, base), base)
+
+
+def _cursor_draw_size(raw, context, system_cursor=False):
+    """Resolve displayed buffer dimensions without double-scaling native large bitmaps."""
+    at_96, nominal, primary, target, primary_effective, base = context
+    if raw == target:
+        return raw
+    # A bitmap whose size is still the nominal cursor size needs the OS's
+    # display-size adjustment. A non-standard native cursor may already be large.
+    if all(r <= t for r, t in zip(raw, target)):
+        if system_cursor or raw in (at_96, nominal, primary, primary_effective, (32, 32)):
+            return target
+    # GetIconInfo may return the primary monitor's bitmap on a smaller monitor.
+    # Only shrink a known source size for a system cursor, not arbitrary custom ink.
+    if system_cursor and primary != nominal and raw in (primary, primary_effective):
+        return target
+    return raw
+
+
+def _cursor_hotspot(x, y, raw, drawn):
+    """Scale hotspot along with the image (integer round-half-up like MulDiv)."""
+    return tuple((v * dst + src // 2) // src
+                 for v, src, dst in zip((x, y), raw, drawn))
+
+
+@lru_cache(maxsize=12)
+def _cursor_ink_mask(handle, context, epoch):
+    """Return occupied cursor pixels relative to its *displayed* hotspot."""
     icon = _IconInfo()
     if not user32.GetIconInfo(handle, ctypes.byref(icon)):
         return None
@@ -137,8 +214,17 @@ def _cursor_ink_mask(handle, dpi, epoch):
         w, h = bitmap.width, bitmap.height
         if not icon.color:
             h //= 2  # Monochrome cursors have stacked AND/XOR masks.
-        if not (1 <= w <= 256 and 1 <= h <= 256):
+        if not (1 <= w <= MAX_CURSOR_SIZE and 1 <= h <= MAX_CURSOR_SIZE):
             return None
+        raw = (w, h)
+        target = context[3]
+        # Only look up shared system handles on a size mismatch, not every frame.
+        is_system = (raw != target and any(handle == user32.LoadCursorW(None, cid)
+                                          for cid in SYSTEM_CURSOR_IDS))
+        w, h = _cursor_draw_size(raw, context, is_system)
+        if not (1 <= w <= MAX_CURSOR_SIZE and 1 <= h <= MAX_CURSOR_SIZE):
+            return None
+        hx, hy = _cursor_hotspot(icon.x, icon.y, raw, (w, h))
         bih = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32)
         bits = ctypes.c_void_p()
         dc = gdi32.CreateCompatibleDC(None)
@@ -161,7 +247,7 @@ def _cursor_ink_mask(handle, dpi, epoch):
             for i in range(0, len(data), 4):
                 if any(c != bg for c in data[i:i + 3]):
                     y, x = divmod(i // 4, w)
-                    shape.add((x - icon.x, y - icon.y))
+                    shape.add((x - hx, y - hy))
         return frozenset(shape) if shape else None
     finally:
         if old:
@@ -268,7 +354,8 @@ class Surface:
         elif not (info.flags & 1) or not info.handle:  # CURSOR_SHOWING
             value = ()
         else:
-            value = _cursor_ink_mask(info.handle, dpi, int(now // 30))
+            context = _cursor_size_context(dpi, int(now))
+            value = _cursor_ink_mask(info.handle, context, int(now // 30))
         self._cursor_shape_sample = (now + .08, dpi, value)
         return value
 
