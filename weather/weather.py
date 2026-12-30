@@ -665,6 +665,9 @@ SHOW, PANEL, AUTOSTART, EXIT = 20, 30, 50, 99
 # Ctrl (0x2) + Alt (0x1) + Shift (0x4) + no auto-repeat (0x4000), VK_F10 (0x79).
 SHOW_HOTKEY = (0x4007, 0x79, SHOW)
 SHOW_HOTKEY_LABEL = "Ctrl+Alt+Shift+F10"
+# Same modifiers and no auto-repeat; VK_F9 (0x78).
+TORCH_HOTKEY = (0x4007, 0x78, TORCH)
+TORCH_HOTKEY_LABEL = "Ctrl+Alt+Shift+F9"
 DRAG = 27  # 동물을 왼쪽 단추로 집어 옮기기. 윈도우만 — 맥은 창을 누르면 앱이 앞으로 나와 포커스를 뺏을 수 있어 아직 안 함
 PETS = {22: "cat", 23: "bird", 24: "dog", 25: "rabbit", 26: "penguin"}  # 메뉴 id → 설정 파일 pet 목록의 이름
 PET_NAMES = {"cat": "고양이", "bird": "새", "dog": "강아지", "rabbit": "토끼", "penguin": "펭귄"}
@@ -4879,9 +4882,14 @@ class App:
             self.tray = Tray(TRAY_CLASS, ICON_FILE, "날씨", self.menu, self.commands.put)
         else:
             self.tray = Tray(TRAY_CLASS, ICON_FILE, "날씨", None, self.commands.put,
-                             on_left=lambda: self.commands.put(PANEL), hotkey=SHOW_HOTKEY)
+                             on_left=lambda: self.commands.put(PANEL), hotkey=SHOW_HOTKEY,
+                             extra_hotkeys=(TORCH_HOTKEY,))
+            tips = ["날씨"]
             if self.tray.hotkey_registered:
-                self.tray.set_tip(f"날씨 · 표시 전환 {SHOW_HOTKEY_LABEL}")
+                tips.append(f"표시 전환 {SHOW_HOTKEY_LABEL}")
+            if self.tray.is_hotkey_registered(TORCH):
+                tips.append(f"토치 {TORCH_HOTKEY_LABEL}")
+            self.tray.set_tip(" · ".join(tips))
             self.start_panel()
         self.build()
         self.hear()
@@ -5010,6 +5018,13 @@ class App:
             self.torch_enabled = not self.torch_enabled
             for board in self.boards:
                 board.toggle_torch(self.torch_enabled)
+            panel = getattr(self, "panel", None)
+            if panel and panel.poll() is None:
+                try:  # Update the open checkbox without opening or focusing the panel.
+                    panel.stdin.write(json.dumps({"torch_status": self.torch_enabled}) + "\n")
+                    panel.stdin.flush()
+                except OSError:
+                    pass
             return  # 도구 사용은 임시 상태 — 재실행할 때는 반드시 꺼짐
         if cid == SANTA_DANCE:
             if self.visible:
@@ -5103,7 +5118,7 @@ class App:
                  "auto": startup.is_on(RUN_NAME, __file__), "fps": self.fps, "tank": b.tank, "drag": self.drag,
                  "sound": self.sound, "volume": self.volume, "mon": self.mon_state(),
                  "show_hotkey": self.tray.hotkey_registered, "rain_bolt": b.rain_bolt,
-                 "torch": self.torch_enabled,
+                 "torch": self.torch_enabled, "torch_hotkey": self.tray.is_hotkey_registered(TORCH),
                  "snow_blizzard": b.snow_blizzard,
                  **{k: getattr(b, k, "a") for k in PLAY_STYLE_KEYS}}
         ctypes.windll.user32.AllowSetForegroundWindow(-1)  # 방금 트레이를 누른 건 이 프로세스라 앞으로 올릴 권한을 넘김
@@ -6483,6 +6498,30 @@ def check():
                 Tray._wndproc(t, 0, tray.WM_TRAY, 0, b)
             assert got == want, (want, got)
         assert tray.icon_rect("PlayroomNoSuchTray") is None, "트레이 창이 없으면 설정 창은 누른 자리 위로"
+        # Both hotkeys must route independently; one occupied shortcut must not disable the other.
+        from unittest.mock import patch, Mock
+        for occupied in (None, tray.HOTKEY_ID, tray.HOTKEY_ID + 1):
+            events = []
+            t = SimpleNamespace(hwnd=1, hotkey=SHOW_HOTKEY, extra_hotkeys=(TORCH_HOTKEY,),
+                                registered_hotkeys={}, hotkey_registered=False, on_command=events.append,
+                                taskbar_created=-1)
+            t._unregister_hotkeys = lambda hwnd: Tray._unregister_hotkeys(t, hwnd)
+            register = Mock(side_effect=lambda hwnd, key_id, mods, vk: key_id != occupied)
+            unregister = Mock(return_value=True)
+            with patch.object(tray.user32, "RegisterHotKey", register),                  patch.object(tray.user32, "UnregisterHotKey", unregister),                  patch.object(tray.user32, "PostQuitMessage", Mock()),                  patch.object(tray.user32, "DefWindowProcW", Mock(return_value=0)):
+                Tray._register_hotkeys(t)
+                assert [c.args[2:] for c in register.call_args_list] == [(0x4007, 0x79), (0x4007, 0x78)]
+                assert t.hotkey_registered == (occupied != tray.HOTKEY_ID)
+                assert Tray.is_hotkey_registered(t, TORCH) == (occupied != tray.HOTKEY_ID + 1)
+                for key_id in (tray.HOTKEY_ID, tray.HOTKEY_ID + 1, 500):
+                    Tray._wndproc(t, 1, tray.WM_HOTKEY, key_id, 0)
+                assert events == [cmd for key_id, cmd in ((tray.HOTKEY_ID, SHOW), (tray.HOTKEY_ID + 1, TORCH))
+                                  if key_id != occupied]
+                Tray._wndproc(t, 1, tray.WM_DESTROY, 0, 0)
+                assert [c.args[1] for c in unregister.call_args_list] == [
+                    key_id for key_id in (tray.HOTKEY_ID, tray.HOTKEY_ID + 1) if key_id != occupied]
+                assert not t.registered_hotkeys and not t.hotkey_registered
+
     hz = SimpleNamespace(kind="snow", amount=50, tank={k: TANK[k][1] for k in TANK}, done=[])
     hz.reset, hz.retune = [lambda w=w: hz.done.append(w) for w in ("reset", "retune")]
     Weather.handle(hz, ("fish", 0))
@@ -6948,11 +6987,16 @@ def check_torch():
     assert not board.torch_heat
     other = Weather.__new__(Weather)
     other.torch_heat = {}
-    app = types.SimpleNamespace(torch_enabled=False, boards=[board, other])
+    import io
+    pipe = io.StringIO()
+    app = types.SimpleNamespace(torch_enabled=False, boards=[board, other],
+                                panel=types.SimpleNamespace(poll=lambda: None, stdin=pipe))
     App.handle(app, TORCH)
     assert app.torch_enabled and all(p.torch_enabled for p in app.boards)
     App.handle(app, TORCH)
     assert not any(p.torch_enabled for p in app.boards) and not app.torch_enabled
+    assert [json.loads(line) for line in pipe.getvalue().splitlines()] == [
+        {"torch_status": True}, {"torch_status": False}], "토글 상태를 패널에 보내되 열지는 않음"
     app.commands = queue.Queue()
     App.read_panel(app, types.SimpleNamespace(stdout=[f"{TORCH}\n", "999\n"]))
     assert app.commands.get_nowait() == TORCH and app.commands.empty()
@@ -7414,6 +7458,9 @@ def panel():
     torch_box = ttk.Checkbutton(bars, text="토치 (커서로 눈 녹이기)", variable=torch_var,
                                 command=lambda: send(TORCH))
     torch_box.grid(row=len(TANK) + 3, column=0, columnspan=3, sticky="w", pady=(px(6), 0))
+    loads.append(lambda s: torch_box.configure(
+        text=f"토치 (커서로 눈 녹이기, {TORCH_HOTKEY_LABEL})" if s.get("torch_hotkey")
+        else "토치 (커서로 눈 녹이기, 단축키 사용 불가)"))
 
     smooth = ttk.Frame(advanced)
     smooth.grid(row=0, column=0, sticky="ew", pady=(0, px(8)))
@@ -7604,6 +7651,8 @@ def panel():
                 return
             if "visibility_status" in state:
                 visible.set(state["visibility_status"])
+            elif "torch_status" in state:
+                torch_var.set(state["torch_status"])
             else:
                 show(state)
         root.after(20, take)  # ponytail: 숨어 있는 동안에도 0.02초마다 큐를 봄. 거슬리면 event_generate 로
