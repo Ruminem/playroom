@@ -50,6 +50,7 @@ import santa_pet
 import faucet_art
 import aquarium_scene
 import rain_sound
+import ambient
 from tray import Tray, write_ico
 if not MAC:
     import taskbar
@@ -63,8 +64,8 @@ SURFACE_CLASS = "PlayroomWeatherSurface"
 
 FPS = 60           # 기본. 13fps 는 끊겨 보였음. 타이머 해상도를 1ms 로 올려야 청한 만큼 나옴
 # 메뉴 id → 초당 그리는 횟수. 2560×1392 에서 잰 한 코어 대비 CPU: 눈 100% 9·16·46%(30·60·180), 비 100% 13·27·77%
-# 180(id 43)은 0.2.7 에서 뺐음 — 어항 98%, 뇌우 100% 에 동물 다섯이 한 코어를 다 썼음. 저장된 180 은 120 으로 읽음
-FPS_IDS = {40: 30, 41: 60, 42: 120}
+# 구버전 고주사율 설정은 읽을 때만 호환 처리한다.
+FPS_IDS = {40: 30, 41: 60}
 SNOW_COLOR, SNOW_RIM = (248, 250, 255), (165, 176, 198)  # 테두리를 옅은 회청색으로 — 흰 창 위에서도 보이게
 RAIN_COLOR = (200, 214, 236)
 RAIN_LIT, RAIN_LIT_COLOR = 1.28, (236, 242, 255)  # 번개가 번쩍일 때 빗줄기 — 알파 배수, 색
@@ -642,10 +643,11 @@ TAP_HOLE_COLOR, TAP_RIM, TAP_CRACK_COLOR = (16, 20, 34), (96, 84, 72), (52, 46, 
 TAP_LE = [bytes(int(v <= r) for v in range(256)) for r in range(256)]  # 띠 r 행에 잠긴 마디 = 수면 행 ≤ r 인 마디
 TAP_EQ = [bytes(int(v == r) for v in range(256)) for r in range(256)]  # 수면 행이 꼭 r 인 마디 — 윗변 줄
 
-KINDS = {1: ("snow", "눈"), 4: ("hail", "우박"), 2: ("rain", "비"), 3: ("storm", "뇌우"), 35: ("window", "창문 빗방울"),
+KINDS = {**ambient.KINDS, 1: ("snow", "눈"), 4: ("hail", "우박"), 2: ("rain", "비"), 3: ("storm", "뇌우"), 35: ("window", "창문 빗방울"),
          31: ("fog", "안개"), 33: ("aurora", "오로라"), 6: ("fireflies", "반딧불이"), 34: ("bugs", "나비·잠자리"),
          32: ("soap", "비눗방울"), 5: ("fireworks", "불꽃놀이"), 8: ("aquarium", "어항"),
          36: ("faucet", "수도꼭지"), 7: ("none", "날씨 없음")}  # 없음은 동물만. id 는 설정 파일과 무관해 순서만 바꿔도 됨
+AMBIENT = frozenset(key for key, _ in ambient.KINDS.values())
 KIND_NAMES = tuple(k for k, _ in KINDS.values())   # legacy command-line and internal rendering modes
 RETIRED_SCENES = frozenset(("hail", "storm", "fog", "aurora", "fireflies", "bugs", "soap"))
 VISIBLE_KINDS = {cid: (key, label) for cid, (key, label) in KINDS.items() if key not in RETIRED_SCENES}
@@ -2391,9 +2393,9 @@ def load_settings():
     if not isinstance(data, dict):
         return {}
     ok = board_settings(data)
-    fps = 120 if data.get("fps") == 180 else data.get("fps")  # 0.2.6 까지 있던 180
-    if fps in FPS_IDS.values():
-        ok["fps"] = fps
+    fps = data.get("fps")
+    if type(fps) is int and fps in (30, 60, 120, 180):
+        ok["fps"] = min(fps, FPS)
     m = data.get("monitors")
     if isinstance(m, dict) and m.get("mode") in ("each", "join"):  # 모드를 모르면 통째로, 나머지는 이상한 칸만 버림
         ids = lambda v: [i for i in v if isinstance(i, str)] if isinstance(v, list) else []
@@ -4384,6 +4386,7 @@ class Weather:
     # ── 돌리기 ──
     def reset(self):
         kind = self.kind
+        self.ambient = ambient.Scene(kind, self.w, self.h) if kind in AMBIENT else None
         self.full_clear = True
         self.flakes, self.drops, self.splashes, self.flies, self.breaths = [], [], [], [], []  # 수는 끝에 retune 이 채움
         self.crowns, self.gust_phase = [], random.uniform(0, math.tau)
@@ -4820,7 +4823,13 @@ class Weather:
             self.torch_pets(torch, now)
         if self.pets:  # 더미 위, 내리는 것 아래
             self.walk_pet(dt, now)
-        if kind == "snow":
+        if kind in AMBIENT:
+            cursor = None
+            if kind == "blossom" and self.amount and not MAC:
+                hit = torch_pane(self.pieces, self.torch_positions, self.hidden, self.surface.cursor_screen())
+                cursor = hit[1:3] if hit else None
+            self.ambient.frame(self.surface.pixels, self.stride, dt, self.amount, cursor)
+        elif kind == "snow":
             snow_footprint(self.pets.values(), self.pile, dt)
             self.snow(dt, now)
             if getattr(self, "crystal_set", None) is not None:
@@ -4892,7 +4901,7 @@ class Weather:
 
 class App:
     """트레이·설정 창·빗소리·저장과 그리는 루프. 판(Weather)은 모니터 설정대로 하나 이상이고 다 이 스레드에서 차례로 그림.
-    ponytail: 판이 여럿이면 프레임마다 판 수만큼 그려 120fps 를 못 맞출 수 있음 → 그때 판마다 프로세스로"""
+    ponytail: 판이 여럿이면 프레임마다 판 수만큼 그려 60fps 를 못 맞출 수 있음 → 그때 판마다 프로세스로"""
 
     def __init__(self, kind, amount, saved):
         self.fps, self.visible = saved.get("fps", FPS), True
@@ -5022,24 +5031,8 @@ class App:
                 "list": [{"label": monitor_label(i, self.mons), "on": x in on} for i, x in enumerate(ids)]}
 
     # ── 트레이 ──
-    def fps_status(self):
-        """실제로 보이는 판만 공통 렌더 속도를 제한한다. self.fps는 저장할 선택값이다."""
-        storm = self.visible and any(b.kind == "snow" and b.snow_blizzard and len(b.hidden) < len(b.pieces)
-                                     for b in self.boards)
-        return (min(self.fps, 60), True) if storm else (self.fps, False)
-
-    def notify_fps(self, status):
-        panel = self.panel
-        if panel and panel.poll() is None:
-            try:
-                panel.stdin.write(json.dumps({"fps_status": status}) + "\n")
-                panel.stdin.flush()
-            except OSError:
-                self.panel = None
-
     def menu(self):
         b = self.focus_board()
-        actual, storm = self.fps_status()
         options = [(label, cid, key == b.kind) for cid, (key, label) in VISIBLE_KINDS.items() if key not in PLAY_SCENES]
         if b.kind == "rain":
             options.extend((None, ("번개", RAIN_BOLT, getattr(b, "rain_bolt", False))))
@@ -5053,7 +5046,7 @@ class App:
         return [("보이기", SHOW, self.visible), *(() if MAC else (("토치 (눈)", TORCH, self.torch_enabled),)),
                 None, ("장면", options), ("놀이 장면", play), None,
                 ("장면 강도", [("%d%%" % p, cid, p == b.amount) for cid, p in AMOUNTS.items()]),
-                (f"부드러움 (폭설 {actual}fps)" if storm else "부드러움",
+                ("부드러움",
                  [("%dfps" % n, cid, n == self.fps) for cid, n in FPS_IDS.items()]),
                 None,
                 ("펫", [*((PET_NAMES[a], cid, a in b.pets) for cid, a in PETS.items()),
@@ -5166,7 +5159,6 @@ class App:
             self.start_panel()
         b = self.focus_board()
         state = {"kind": b.kind, "amount": b.amount, "pet": list(b.pets), "show": self.visible,
-                 "rate": self.fps_status(),
                  "auto": startup.is_on(RUN_NAME, __file__), "fps": self.fps, "tank": b.tank, "drag": self.drag,
                  "sound": self.sound, "volume": self.volume, "mon": self.mon_state(),
                  "show_hotkey": self.tray.hotkey_registered, "rain_bolt": b.rain_bolt,
@@ -5225,27 +5217,21 @@ class App:
             def track():
                 nonlocal last_tick
                 now = time.perf_counter()
-                if now - last_tick >= 1 / self.fps_status()[0] - 0.001:
+                if now - last_tick >= 1 / self.fps - 0.001:
                     self.step()
                     last_tick = now
 
             while_tracking(track, 1 / max(FPS_IDS.values()))
         nxt = time.perf_counter()
-        previous = None
         while True:
             self.boards[0].surface.pump()  # 이 스레드의 창 메시지를 다 꺼냄 — 다른 판의 창 것도
             if self.poll():
                 break
-            active = self.step()  # cover()가 이번 프레임의 전체 화면 가림 상태를 갱신한다.
-            status = self.fps_status()
-            if status != previous:
-                self.notify_fps(status)
-                previous = status
-            if not active:
+            if not self.step():
                 time.sleep(0.2)
                 nxt = time.perf_counter()
                 continue
-            period = 1 / status[0]
+            period = 1 / self.fps
             nxt += period
             delay = nxt - time.perf_counter()
             if delay < -period:  # 많이 밀렸으면 따라잡으려 몰아 그리지 말고 다시 맞춤
@@ -6537,7 +6523,8 @@ def check(*, registry=True):
     ids = [*AMOUNTS, *FPS_IDS, SHOW, *PETS, DRAG, PANEL, AUTOSTART, EXIT, *KINDS, SOUND, *VOLUMES, RAIN_BOLT, SANTA_DANCE, TORCH, SNOW_BLIZZARD, *PLAY_STYLE_IDS]
     assert len(ids) == len(set(ids)), "메뉴 id 가 겹치지 않음"
     assert FPS in FPS_IDS.values()
-    assert max(FPS_IDS.values()) == 120, "180 은 뺐음"
+    assert set(FPS_IDS.values()) == {30, 60}
+    check_ambient()
     assert list(PETS.values()) == list(PET_CLASS) == list(PET_NAMES)
     check_settings()
     check_blizzard()
@@ -6554,12 +6541,13 @@ def check(*, registry=True):
     q = SimpleNamespace(commands=queue.Queue())
     App.read_panel(q, SimpleNamespace(stdout=["amount 30\n", "amount x\n", "amount 150\n", "fish 0\n", "rays 101\n",
                                               "fish %d\n" % (FISH_MAX + 1), "bubbles x\n", "fishy 3\n", "2\n",
-                                              "42\n", "43\n", "23\n", "77\n", "27\n", "hi\n", "mon on 1 1\n", "mon mode join\n",
+                                              "40\n", "41\n", "42\n", "43\n", "81\n", "82\n", "83\n", "84\n",
+                                              "23\n", "77\n", "27\n", "hi\n", "mon on 1 1\n", "mon mode join\n",
                                               "mon mode x\n", "mon on 1\n", "mon up -1\n", "mon sync 2\n", "mon focus 0\n",
                                               "mon\n"]))
-    assert list(q.commands.queue) == [("amount", 30), ("fish", 0), 2, 42, 23, 27, ("mon", "on", 1, 1),
+    assert list(q.commands.queue) == [("amount", 30), ("fish", 0), 2, 40, 41, 81, 82, 83, 84, 23, 27, ("mon", "on", 1, 1),
                                       ("mon", "mode", "join"), ("mon", "focus", 0)], \
-        "설정 창이 보낸 줄 중 아는 것만(43 은 뺀 180)"
+        "설정 창은 30·60fps와 새 장면을 받고 폐기한 42·43은 무시"
     if not MAC:  # 트레이 아이콘 왼쪽·오른쪽 클릭 — 메뉴 없이 만들면(weather) 둘 다 설정 창, 메뉴가 있으면(다른 도구) 오른쪽은 메뉴
         import tray
         for menu, want in ((None, ["창", "창"]), (lambda: [], ["창", "메뉴"])):
@@ -7158,10 +7146,10 @@ def check_torch():
 
     board.kind, board.visible = "snow", True
     board.toggle_torch(True)
-    # 같은 1초를 30/60/120 fps에서 모아 한 번 정산하면 같은 높이.
+    # 같은 1초를 30/60 fps에서 모아 한 번 정산하면 같은 높이.
     cursor[0] = (-80, 120)
     results = []
-    for fps in (30, 60, 120):
+    for fps in (30, 60):
         board.torch_heat.clear()
         for _ in range(fps):
             board.sample_torch(1 / fps)
@@ -7256,9 +7244,9 @@ def check_settings():
         assert load_settings() == {"fish": FISH_MAX}, "거품·빛줄기는 0–100 만"
         SETTINGS.write_text(json.dumps({"fish": FISH_MAX + 1, "bubbles": 0, "rays": True}), encoding="utf-8")
         assert load_settings() == {"bubbles": 0}, "물고기는 0–FISH_MAX 마리만"
-        for saved, want in ((180, 120), (120, 120), (90, None)):
+        for saved, want in ((30, 30), (60, 60), (180, 60), (120, 60), (90, None), ("120", None), (True, None)):
             SETTINGS.write_text(json.dumps({"fps": saved}), encoding="utf-8")
-            assert load_settings().get("fps") == want, (saved, "0.2.6 까지의 180 은 120 으로, 모르는 값은 버림")
+            assert load_settings().get("fps") == want, (saved, "이전 고주사율은 60으로, 모르는 값은 버림")
         mon = {"mode": "join", "on": ["\\\\.\\DISPLAY2", "\\\\.\\DISPLAY1"], "order": ["\\\\.\\DISPLAY2"], "sync": True,
                "each": {"\\\\.\\DISPLAY1": {"kind": "snow", "amount": 20, "pet": [], "fish": 3, "bubbles": 50, "rays": 50}}}
         App.save(types.SimpleNamespace(remember=lambda: None, fps=60, drag=True, sound=True, volume=30, mon=mon,
@@ -7284,6 +7272,26 @@ def check_settings():
     finally:
         shutil.rmtree(SETTINGS.parent, ignore_errors=True)
         SETTINGS = real
+
+
+def check_ambient():
+    for cid, (kind, _) in ambient.KINDS.items():
+        assert cid in VISIBLE_KINDS and board_settings({"kind": kind})["kind"] == kind
+        for width, height in ((127, 73), (640, 360)):
+            board = ambient.Scene(kind, width, height)
+            raw = bytearray(width*height*4 + 16)
+            pixels = memoryview(raw)[8:-8]
+            board.frame(pixels, width*4, 0.01, 0)
+            assert not any(raw)
+            for _ in range(12):
+                board.frame(pixels, width*4, 0.1, 100, (0, 0))
+            assert any(pixels) and not any(raw[:8]+raw[-8:])
+            assert all(max(pixels[i:i+3]) <= pixels[i+3] for i in range(0, len(pixels), 4))
+    def petals(cursor):
+        px = bytearray(320*180*4)
+        ambient.Scene("blossom", 320, 180).frame(px, 1280, 0.1, 50, cursor)
+        return px
+    assert petals(None) != petals((160, 90))
 
 
 def check_blizzard():
@@ -7316,35 +7324,13 @@ def check_blizzard():
     with tempfile.TemporaryDirectory() as tmp:
         SETTINGS = Path(tmp) / "weather.json"
         try:
-            app.fps = 120
-            assert app.fps_status() == (120, False)
             app.handle(app.commands.get_nowait())
-            assert app.fps_status() == (60, True) and app.fps == 120
             for cid, pref in FPS_IDS.items():
                 app.handle(cid)
-                assert app.fps_status() == (min(pref, 60), True)
-                assert load_settings()["fps"] == pref
-            app.visible = False
-            assert app.fps_status() == (120, False)
-            app.visible = True
-            board.hidden = (0,)
-            assert app.fps_status() == (120, False)
-            board.hidden = ()
-            app.boards = [other]
-            assert app.fps_status() == (120, False)
-            app.boards = [board, other]
-            app.focus = "B"
-            assert app.fps_status() == (60, True)
-            app.focus = "A"
+                assert app.fps == load_settings()["fps"] == pref <= 60
             assert len(board.flakes) == 927 and initial <= {id(f) for f in board.flakes}
             assert board.amount == 13 and board.pile.h is pile and not other.snow_blizzard
             saved = load_settings()
-            restored = App.__new__(App)
-            restored.visible, restored.fps = True, saved["fps"]
-            restored.boards = [types.SimpleNamespace(**saved["monitors"]["each"]["A"], pieces=[0, 1], hidden=(0,))]
-            assert restored.fps_status() == (60, True)
-            restored.boards[0].kind = "rain"
-            assert restored.fps_status() == (120, False)
             assert saved["snow_blizzard"] and saved["amount"] == 13
             assert saved["monitors"]["each"]["A"]["snow_blizzard"] is True
             assert saved["monitors"]["each"]["B"]["snow_blizzard"] is False
@@ -7352,11 +7338,10 @@ def check_blizzard():
             app.mon["sync"] = True
             app.handle(SNOW_BLIZZARD)
             assert not board.snow_blizzard and not other.snow_blizzard
-            assert app.fps_status() == (120, False) and load_settings()["fps"] == 120
+            assert app.fps == load_settings()["fps"] == 60
             assert {id(f) for f in board.flakes} == initial and board.pile.h is pile
             app.handle(SNOW_BLIZZARD)
             assert board.snow_blizzard and other.snow_blizzard
-            assert app.fps_status() == (60, True)
             assert len(other.flakes) == 927
             board.scale = 2.0
             board.retune()
@@ -7634,14 +7619,7 @@ def panel():
     for cid, n in FPS_IDS.items():
         ttk.Radiobutton(smooth, text=str(n), value=n, variable=fps, style="Toolbutton",
                         command=lambda cid=cid: send(cid)).pack(side="left", padx=px(2))
-    rate = tk.StringVar()
-
-    def show_rate(status):
-        actual, storm = status
-        rate.set(f"{actual}fps 적용" + (" · 폭설 최대 60" if storm else ""))
-
-    loads.append(lambda s: show_rate(s["rate"]))
-    ttk.Label(smooth, textvariable=rate, style="Meta.TLabel").pack(side="left", padx=(px(4), 0))
+    ttk.Label(smooth, text="fps").pack(side="left", padx=(px(4), 0))
 
     animals.columnconfigure((0, 1), weight=1, uniform="pet")
     ttk.Label(animals, text="바탕화면 펫", style="Section.TLabel").grid(row=0, column=0, sticky="w")
@@ -7824,8 +7802,6 @@ def panel():
                 visible.set(state["visibility_status"])
             elif "torch_status" in state:
                 torch_var.set(state["torch_status"])
-            elif "fps_status" in state:
-                show_rate(state["fps_status"])
             else:
                 show(state)
         root.after(20, take)  # ponytail: 숨어 있는 동안에도 0.02초마다 큐를 봄. 거슬리면 event_generate 로
