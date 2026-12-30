@@ -5190,6 +5190,8 @@ class App:
 
 
 def check():
+    if not MAC:
+        startup.check(__file__)
     if getattr(sys, "frozen", False):
         # Official Windows packages must load both asset sets rather than silently fall back.
         motions = pet.classic_motion._manifest()

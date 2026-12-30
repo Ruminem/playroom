@@ -119,7 +119,7 @@ def install(t):
 def uninstall(t):
     """끄고, 시작 시 실행을 풀고, 바로가기와 설정 파일을 지움. 저장소의 파일은 안 건드림."""
     stop(t)
-    startup.set(t.run, t.script, False)
+    startup.set(t.run, t.script, False, sibling=True)
     t.link.unlink(missing_ok=True)
     t.settings.unlink(missing_ok=True)
     if t.name in overlay.below():
@@ -213,7 +213,7 @@ class Launcher:
             tk.Label(card, text=t.label, font=(UI_FONT, 10, "bold"), fg=TEXT, bg=CARD).grid(row=0, column=1, sticky="w")
             tk.Label(card, text=t.name, font=(UI_FONT, 8), fg=MUTED, bg=CARD).grid(row=1, column=1, sticky="w")
             row["top"] = Switch(card, px, lambda on, t=t: self.work(t, lambda t: set_on_top(t, on)), t.pick_top)
-            row["auto"] = Switch(card, px, lambda on, t=t: self.work(t, lambda t: startup.set(t.run, t.script, on)))
+            row["auto"] = Switch(card, px, lambda on, t=t: self.work(t, lambda t: startup.set(t.run, t.script, on, sibling=True)))
             row["top"].grid(row=0, column=2, rowspan=2)
             row["auto"].grid(row=0, column=3, rowspan=2)
             row["inst"] = tk.Label(card, font=(UI_FONT, 8), bg=CARD)
@@ -272,7 +272,7 @@ class Launcher:
                 row["uninst"].grid_remove()
             if not t.busy:
                 row["top"].set(t.pick_top and t.name not in off)
-                row["auto"].set(startup.is_on(t.run, t.script))
+                row["auto"].set(startup.is_on(t.run, t.script, sibling=True))
         self.summary.config(text=f"도구 {len(self.rows)}개 · {n}개 실행 중")
         self.root.after(1000, self.refresh)
 
@@ -331,7 +331,7 @@ def check():
         try:
             hud = TOOLS[0]
             assert hud.exe.name == "hud.exe" and argv(hud) == ([str(hud.exe)], hud.exe.parent), "exe 를 그대로 띄움"
-            assert startup.command(hud.script) == f'"{hud.exe}"', "시작 시 실행도 런처가 아니라 도구 exe"
+            assert startup.command(hud.script, sibling=True) == f'"{hud.exe}"', "시작 시 실행도 런처가 아니라 도구 exe"
         finally:
             del sys.frozen
         assert argv(hud)[0][1:] == [str(hud.script)], "스크립트로 돌면 pythonw <스크립트>"
