@@ -7,6 +7,7 @@ Snow, hail, rain, a thunderstorm, raindrops on the window, fog, an aurora, firef
 - **Snow** falls in three layers of depth — small dim flakes far away, large soft ones close up — swaying and drifting with a gusting wind, fluttering as it goes. Now and then a big blurred flake drifts right past the lens, out of focus. Near flakes pile up on top of the taskbar into a soft bank that slowly melts; far ones disappear behind it. A flake that lands stays visible on the bank for a moment before sinking in, the bank has a bright rim with slopes facing the light a little brighter and the others a little bluer, and tiny glints twinkle along its edge. With a taskbar theme that leaves the bar see-through and floats the buttons as pills, snow settles on the pills and falls through the gaps to the bottom of the screen
 - **Dog walking (preview)** uses eight independently drawn, same-character walking poses at the original 60×39 px size. Each cycle is grounded; direction mirrors as before. Rain and storm use the same new gait at the existing faster travel cadence. Idle, running, sitting and underwater clips are unchanged.
 - **Blizzard** appears only with Snow and makes about three times as many flakes fall as regular Snow at 100%. Turn it off to return to your saved intensity without clearing accumulated snow.
+  Middle and closer flakes turn as they fall, with small local variations in the wind. A visible blizzard caps the shared render loop at 60 fps. The selected 30, 60 or 120 fps stays saved. Once the last visible blizzard ends or is covered, the original rate applies again.
 - **Torch (Windows)** makes a small match-like flame follow the cursor outline and melts nearby accumulated snow. Toggle it from Weather settings or with Ctrl+Alt+Shift+F9; it starts off each time.
 - **Hail** is fast ice pellets in three sizes (the big ones rare), each a little ball lit from the upper left, that leave a short fading streak while they fall fast, bounce up to twice off the taskbar — throwing up a few chips of ice that arc down and vanish — and then settle into a heap of milky, slightly lumpy ice pellets — each lit from the upper left, with shadowed gaps between them — that melts four times faster than snow; a thin layer is just a scatter of pellets. A pellet landing right next to the animal now and then startles it
 - **Rain** falls in three depths of even, soft-ended streaks — faint and thin far away, bold up close. Gusts slowly tilt the rain back and forth, and drops landing up front kick up a little crown and a few droplets
@@ -87,6 +88,12 @@ PIP 영상이든 지금 타이핑하는 앱이든 모든 창 위로 눈·우박�
 
 - **눈**은 원근 세 층으로 내림 — 멀리 있는 것은 작고 흐리고, 가까이 있는 것은 크고 번짐. 돌풍에 흔들리며 흘러가고 내려오며 팔랑임. 가끔 초점 밖의 크고 흐린 눈송이가 렌즈 바로 앞을 지나감. 가까운 눈송이는 작업 표시줄 위에 부드러운 눈더미로 쌓였다가 천천히 녹음. 먼 것은 그 뒤로 사라짐. 내려앉은 눈송이는 잠깐 더미 위에 보였다가 스며들고, 더미 테두리는 밝으며 빛을 받는 비탈은 조금 더 밝고 반대쪽은 조금 푸름. 가장자리에서는 작은 반짝임이 깜빡임. 작업 표시줄 테마가 바탕을 투명하게 두고 단추만 알약으로 띄우면 눈은 알약 위에 쌓이고, 그 사이 틈으로는 화면 맨 아래까지 떨어짐
 - **폭설**은 눈 장면에서만 켤 수 있음. 기존 눈 100%보다 눈송이가 약 3배 많이 내림. 끄면 쌓인 눈은 남기고 이전 강도로 돌아감.
+  중간과 가까운 눈송이는 회전하며 위치에 따라 바람이 조금씩 달라짐. 한 화면이라도 폭설이 보이면 전체 화면의 공통 렌더 속도는 최대 60fps. 부드러움에서 고른 30·60·120은 그대로 저장되며, 마지막 폭설을 끄거나 다른 장면으로 바꾸거나 모두 가려지면 원래 속도로 돌아감. 전부 숨기면 그리기를 쉼.
+
+### 동작 확인 방법
+
+- 저장소 루트에서 Windows Python 3.14로 `python weather/weather.py --check-isolated` 실행. 시작 등록 레지스트리 검사를 제외하고 마지막에 ‘자체 점검 통과’ 출력. 기존 `--check`는 시작 등록 검사도 포함.
+- 설치판과 분리된 시험 환경에서 `python weather/weather.py --kind snow` 실행 후 부드러움 120 선택. 폭설을 켜면 120 선택을 유지한 채 60fps 적용, 해제하면 120fps 적용. 폭설 중 30을 고르면 30fps 유지. 각자 모드의 다른 화면에만 폭설이 남아 있어도 상한 적용.
 - **강아지 걷기 (미리보기)**: 정지나 뛰기와 구별되는 8장 걷기 포즈를 기존 60×39 px 크기로 반복함. 좌우 방향과 비·폭풍 때 빠른 걸음도 적용하며 서기·뛰기·앉기·잠수 그림은 그대로임.
 - **토치 (Windows)**를 켜면 커서 윤곽에 성냥불처럼 불꽃이 붙고, 주변에 쌓인 눈이 녹음. 설정 또는 Ctrl+Alt+Shift+F9로 켜고 끌 수 있고 재실행하면 꺼짐.
 - **우박**은 세 크기(큰 것은 드묾)의 얼음 알이 빠르게 떨어짐. 알마다 왼쪽 위에서 빛 받는 작은 공이고, 빠르게 떨어지는 동안은 위로 옅어지는 짧은 자국을 남김. 작업 표시줄에서 두 번까지 튀며 얼음 부스러기 몇 개가 포물선으로 튀었다 사라지고, 그 뒤 조금씩 찌그러진 우윳빛 얼음 알 더미로 쌓임. 알마다 왼쪽 위에서 빛을 받고 알 사이 틈은 그늘지며, 더미는 눈보다 4배 빨리 녹음. 얇게 쌓이면 알이 듬성듬성 흩어져 보임. 동물 바로 옆에 떨어지면 가끔 놀람

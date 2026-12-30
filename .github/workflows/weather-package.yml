@@ -1,0 +1,38 @@
+name: Weather Windows package
+on:
+  push:
+    tags: ['weather-*']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python -m pip install "pyinstaller==6.22.3"
+      - name: Build Weather
+        shell: pwsh
+        run: |
+          python -m PyInstaller --onefile --windowed --log-level WARN --name weather --python-option 'X utf8' `
+            --paths "$PWD/shared" --add-data "$PWD/weather/aquarium_assets;aquarium_assets" `
+            --add-data "$PWD/weather/classic_assets;classic_assets" weather/weather.py
+      - name: Verify packaged assets and rendering
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/weather.exe -ArgumentList '--check-isolated' -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput check.out -RedirectStandardError check.err
+          Get-Content check.out, check.err
+          if ($p.ExitCode -ne 0 -or !(Select-String -Path check.out -SimpleMatch '자체 점검 통과' -Quiet)) { throw "Weather check failed" }
+          (Get-FileHash dist/weather.exe -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content dist/weather.sha256 -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weather-windows
+          path: |
+            dist/weather.exe
+            dist/weather.sha256
+          if-no-files-found: error
