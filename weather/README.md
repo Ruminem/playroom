@@ -8,7 +8,7 @@ Snow, hail, rain, a thunderstorm, raindrops on the window, fog, an aurora, firef
 - **Dog walking (preview)** uses eight independently drawn, same-character walking poses at the original 60×39 px size. Each cycle is grounded; direction mirrors as before. Rain and storm use the same new gait at the existing faster travel cadence. Idle, running, sitting and underwater clips are unchanged.
 - **Blizzard** appears only with Snow and makes about three times as many flakes fall as regular Snow at 100%. Turn it off to return to your saved intensity without clearing accumulated snow.
   Middle and closer flakes turn in local breezes. All scenes, including Blizzard, use the selected 30 or 60 fps.
-- **Constellations** connect twinkling stars, **Ripples** spread from drops, **Paper planes** glide in layers, and **Blossoms** drift away from the pointer on Windows. These effects do not capture clicks.
+- **Constellations** connect twinkling stars, **Ripples** rise from a short splash into translucent wave crests, **Paper planes** glide in layers, and **Blossoms** drift away from the pointer on Windows. These effects do not capture clicks.
 - **Torch (Windows)** makes a small match-like flame follow the cursor outline and melts nearby accumulated snow. Toggle it from Weather settings or with Ctrl+Alt+Shift+F9; it starts off each time.
 - **Hail** is fast ice pellets in three sizes (the big ones rare), each a little ball lit from the upper left, that leave a short fading streak while they fall fast, bounce up to twice off the taskbar — throwing up a few chips of ice that arc down and vanish — and then settle into a heap of milky, slightly lumpy ice pellets — each lit from the upper left, with shadowed gaps between them — that melts four times faster than snow; a thin layer is just a scatter of pellets. A pellet landing right next to the animal now and then startles it
 - **Rain** falls in three depths of even, soft-ended streaks — faint and thin far away, bold up close. Gusts slowly tilt the rain back and forth, and drops landing up front kick up a little crown and a few droplets
@@ -90,7 +90,7 @@ PIP 영상이든 지금 타이핑하는 앱이든 모든 창 위로 눈·우박�
 - **눈**은 원근 세 층으로 내림 — 멀리 있는 것은 작고 흐리고, 가까이 있는 것은 크고 번짐. 돌풍에 흔들리며 흘러가고 내려오며 팔랑임. 가끔 초점 밖의 크고 흐린 눈송이가 렌즈 바로 앞을 지나감. 가까운 눈송이는 작업 표시줄 위에 부드러운 눈더미로 쌓였다가 천천히 녹음. 먼 것은 그 뒤로 사라짐. 내려앉은 눈송이는 잠깐 더미 위에 보였다가 스며들고, 더미 테두리는 밝으며 빛을 받는 비탈은 조금 더 밝고 반대쪽은 조금 푸름. 가장자리에서는 작은 반짝임이 깜빡임. 작업 표시줄 테마가 바탕을 투명하게 두고 단추만 알약으로 띄우면 눈은 알약 위에 쌓이고, 그 사이 틈으로는 화면 맨 아래까지 떨어짐
 - **폭설**은 눈 장면에서만 켤 수 있음. 기존 눈 100%보다 눈송이가 약 3배 많이 내림. 끄면 쌓인 눈은 남기고 이전 강도로 돌아감.
   중간과 가까운 눈송이는 위치별 바람에 따라 회전함. 폭설을 포함한 모든 장면은 선택한 30 또는 60fps로 동작함.
-- **별자리**는 고정된 별을 선으로 잇고, **물의 파문**은 물방울이 떨어진 자리에서 퍼지며, **종이비행기**는 서로 다른 높이에서 활공함. **벚꽃**은 바람을 따라 흐르고 Windows에서 커서 주변을 비켜 감. 네 효과 모두 클릭을 가로채지 않음.
+- **별자리**는 고정된 별을 선으로 잇고, **물의 파문**은 물방울이 떨어진 자리에서 짧게 솟아올라 반투명한 물결로 퍼지며, **종이비행기**는 서로 다른 높이에서 활공함. **벚꽃**은 바람을 따라 흐르고 Windows에서 커서 주변을 비켜 감. 네 효과 모두 클릭을 가로채지 않음.
 - **빛나방**은 느린 포인터를 따라 선회하고 빠른 움직임에 흩어짐. **투명 크리스털**은 가볍게 밀면 튕기고 빠르게 치면 아홉 조각으로 갈라진 뒤 다시 나타남. 실제 화면은 읽지 않고 미리 계산한 유리 표면의 반사와 내부 반사를 합성함. **별빛 모래**는 움직일 때 소용돌이치고 멈추면 주변으로 퍼짐. 세 효과는 클릭을 가로채지 않음.
 
 ### 포인터 장면 실행 및 동작 확인 방법
@@ -101,6 +101,7 @@ PIP 영상이든 지금 타이핑하는 앱이든 모든 창 위로 눈·우박�
 
 ### 동작 확인 방법
 
+- 입체 파면 동작 확인 방법은 저장소 루트에서 `python weather/ripple.py` 실행. 승인 프레임과 포인터 독립성, 배율 검사 후 `Ripple frame, pointer independence and scaling passed` 출력. 별도 설치 없이 `python weather/weather.py --kind ripples`로 실행. `classic_assets/ripple.bin`은 생성 이미지의 물결을 4가지 크기로 미리 합성한 전용 BGRA 자료다.
 - 저장소 루트에서 Windows Python 3.14로 `python weather/weather.py --check-isolated` 실행. 시작 등록 레지스트리 검사를 제외하고 마지막에 ‘자체 점검 통과’ 출력. 기존 `--check`는 시작 등록 검사도 포함.
 - 별도 시험 환경에서 `python weather/weather.py --kind stars` 실행 후 별자리·물의 파문·종이비행기·벚꽃을 전환한다. 강도 0에서는 효과가 사라지고 50에서 다시 나타나야 한다. 부드러움은 30·60만 보이고 폭설을 켜고 꺼도 선택값을 유지한다. 예전 120·180 설정은 60으로 읽는다.
 - **강아지 걷기 (미리보기)**: 정지나 뛰기와 구별되는 8장 걷기 포즈를 기존 60×39 px 크기로 반복함. 좌우 방향과 비·폭풍 때 빠른 걸음도 적용하며 서기·뛰기·앉기·잠수 그림은 그대로임.

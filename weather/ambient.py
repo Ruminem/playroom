@@ -57,24 +57,6 @@ def glow_rows(size, level, color):
     return [(row[0][0], y, b"".join(data for _,data in row)) for y,row in rows.items()]
 
 
-@lru_cache(maxsize=384)
-def ring(radius):
-    # Cache the ellipse perimeter, not a full image for each radius.
-    steps = max(16, round(radius*1.68))
-    points = set()
-    for j in range(steps+1):
-        a = j*pi/(2*steps)
-        x, y = round(radius*cos(a)), round(radius*.32*sin(a))
-        for dx, dy in ((x,y),(-x,-y),(-x,y),(x,-y)):
-            points.add((dx,dy))
-    return tuple((x,y, x*y > 0 and abs(x) < radius*.88) for x,y in points)
-
-
-@lru_cache(maxsize=768)
-def ring_offsets(radius, stride):
-    return tuple((y*stride+x*4, bright) for x,y,bright in ring(radius))
-
-
 def location(i, t):
     if i == 0:
         return -90+t*258, 208-96*sin(1.21*t)+23*sin(2.42*t)
@@ -180,39 +162,8 @@ class Scene:
                                          GOLD if (i+j)%4==0 else BLUE))
 
     def ripples(self, t, amount, cursor):
-        gap = 24.5/amount
-        for i,(x,y) in enumerate(CENTERS):
-            age = (t+2.1-i*gap+.26)%(gap*len(CENTERS))-.26
-            if age >= 2.6:
-                continue
-            x,y = round(x*self.sx),round(y*self.sy)
-            if age < 0:
-                y -= round(145*(age/.26)**2*self.scale)
-                for dx,dy,data in spark(2,14,WHITE):
-                    self.point(x+dx,y+dy,data)
-                continue
-            for j in range(4):
-                u = (age-j*.135)/2.16
-                if not 0 < u < 1:
-                    continue
-                radius = round(self.scale*(.74+.14*(i%4))*(4+143*(1-(1-u)**1.68)))
-                a = min(1,11*u)*(1-u)**1.55*(1-.17*j)
-                colors = ink(BLUE,round(157*a)),ink(WHITE,round(244*a))
-                if radius <= x < self.w-radius and radius*.32+1 <= y < self.h-radius*.32-1:
-                    center, px = y*self.stride+x*4, self.px
-                    for delta,bright in ring_offsets(radius,self.stride):
-                        off = center+delta
-                        color = colors[bright]
-                        if px[off+3] < color[3]:
-                            px[off:off+4] = color
-                else:
-                    for dx,dy,bright in ring(radius):
-                        self.point(x+dx,y+dy,colors[bright])
-            if age < .55:
-                z = age/.55
-                for j in range(7):
-                    self.point(x+round((40+4*j)*cos(j*2.4)*z),
-                               y-round((20+j*3)*4*z*(1-z)),ink(WHITE,int(240*(1-z))))
+        import ripple
+        ripple.draw(self, t, amount, CENTERS)
 
     def flight(self, t, amount, cursor):
         for i,s in enumerate((1,.71,.43)):
