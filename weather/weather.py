@@ -51,6 +51,7 @@ import faucet_art
 import aquarium_scene
 import rain_sound
 import ambient
+import weather_art
 from tray import Tray, write_ico
 if not MAC:
     import taskbar
@@ -966,7 +967,15 @@ def streak(length, alpha, width, slant=SLANT, color=RAIN_COLOR):
         row = b"".join(pixel(color, a * min(1.0, max(0.0, width / 2 + 0.5 - abs(x - xc))))
                        for x in range(sw))
         rows.append(trim(row))
-    return shade((sw, rows))
+    sprite = shade((sw, rows))
+    if 20 <= length <= 30:
+        profile = weather_art.spans(f"r{length}")[0][2]
+        tinted = []
+        for j, (skip, row) in enumerate(sprite[1]):
+            k = .83+.27*profile[min(j,length-1)]/255
+            tinted.append((skip, bytes(round(v*k) for v in row)))
+        return sprite[0], tinted
+    return sprite
 
 
 def soft_sprite(sprite, factor):
@@ -1041,9 +1050,11 @@ def blink(t, period):
 
 def fw_set(stride):
     """불꽃 (머리, 꼬리) — 각각 [색][밝기 단계 1..6]. 꼬리는 작고 번짐이 좁음."""
-    return tuple([[place(glow(core_r, halo_r, lv / FW_LEVELS, 0, 0, core, halo), stride)
-                   for lv in range(1, FW_LEVELS + 1)] for core, halo in FW_COLORS]
-                 for core_r, halo_r in ((1.1, 3.6), (0.6, 2.0)))
+    heads = [[place(weather_art.sprite(f"f{i}.{lv}"), stride)
+              for lv in range(1, FW_LEVELS+1)] for i in range(len(FW_COLORS))]
+    tails = [[place(glow(.6, 2., lv/FW_LEVELS, 0, 0, core, halo), stride)
+              for lv in range(1, FW_LEVELS+1)] for core, halo in FW_COLORS]
+    return heads, tails
 
 
 def bolt_segments(w, h, rng):
@@ -1131,7 +1142,8 @@ SNOW_ANGLES = 20
 @lru_cache(maxsize=1)
 def turning_flakes():
     """중간·가까운 두 층만 회전. 모니터마다 다른 행 간격은 나중에 적용한다."""
-    return {(i, j): [[disc(r, layer[4], layer[3], SNOW_COLOR, SNOW_RIM, x / 4, y / 4,
+    return {(i, j): [[weather_art.sprite(f"n{i}.{j}.{k}.{y*4+x}") if r >= 3 else
+                      disc(r, layer[4], layer[3], SNOW_COLOR, SNOW_RIM, x / 4, y / 4,
                            rotation=(k * math.tau / SNOW_ANGLES, 5 + j % 2))
                       for y in range(4) for x in range(4)] for k in range(SNOW_ANGLES)]
             for i, layer in enumerate(SNOW_LAYERS) if layer[7] for j, r in enumerate(layer[1])}
@@ -1953,6 +1965,8 @@ def pane_drop(r):
     """유리에 맺힌 물방울: 거의 투명한 몸통, 위 테두리는 남색으로 어둡고 아래는 밝은 초승달, 왼쪽 위에 반짝이는 점 —
     둥근 렌즈가 위쪽 어둠과 아래쪽 빛을 뒤집어 비추는 모양. 밝은 창 위에서는 남색 테두리가, 어두운 창 위에서는 밝은
     초승달이 보임."""
+    if 2.5 <= r <= 13 and r*2 == int(r*2):
+        return weather_art.sprite(f"w{int(r*2)}")
     n = int(math.ceil(2 * r)) + 3
     c = n / 2 - 0.5
     rows = []
@@ -3981,10 +3995,10 @@ class Weather:
             self.sprite_cache["faucet"] = {
                 "size": (len(TAP_ART[0]) * pet.SCALE, len(TAP_ART) * pet.SCALE),
                 "tau": jet_time(h), "gap": jet_gaps(h), "holes": holes,
-                "drops": [place(disc(r, 0.8, 200, TAP_STREAM[0], TAP_STREAM[1]), st) for r in (0.6, 1.2)],
+                "drops": [place(disc(.6, .8, 200, TAP_STREAM[0], TAP_STREAM[1]), st), place(weather_art.sprite("tap"), st)],
                 "foam": [foam(seed, 16, 7) for seed in range(4)],
-                "bubbles": [bubble(r, 150) for r in (1.2, 2.0, 3.0)],
-                "bubble": bubble(2.5, 150), "chip": pixel(TAP_RIM, 255) * 3, "crack": pixel(TAP_CRACK_COLOR, 210) * 2,
+                "bubbles": [bubble(1.2, 150), weather_art.sprite("b20"), weather_art.sprite("b30")],
+                "bubble": weather_art.sprite("b25"), "chip": pixel(TAP_RIM, 255) * 3, "crack": pixel(TAP_CRACK_COLOR, 210) * 2,
                 "junk": junk_sprites()}
         self.refresh_faucet_style()
         if getattr(self, "tap_zero", None) is None:

@@ -300,9 +300,8 @@ def _jelly_frame(variant, index):
 
 @lru_cache(maxsize=4)
 def _orb(style):
-    art = _Art(7,7)
-    art.layer((0,0,7,7),lambda x,y: ((_PALETTES[style][1]), 132*exp(-((_ell(x,y,3.5,3.5,2.4,2.4)-.79)*6.2)**2)))
-    return art.runs()
+    from weather_art import spans
+    return 7, 7, tuple((y,x,d) for x,y,d in spans("o"+style))
 
 
 def _paint(px, stride, width, height, art, left, top):

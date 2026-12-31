@@ -4,6 +4,7 @@ from functools import lru_cache
 from math import atan2, cos, exp, hypot, pi, sin, tau
 from random import Random
 from types import SimpleNamespace
+import weather_art
 
 COUNTS = {"moths": 40, "crystal": 50, "stardust": 566}
 
@@ -30,22 +31,24 @@ def glass():
 
 @lru_cache(maxsize=1152)
 def wings(hue, angle, spread, size):
-    from ambient import ink, polygon, glow_rows
-    a = angle*pi/12
-    k = size/10
-    def shape(side, pts, color, alpha):
-        coords = [(x*side*spread*.2*k, y*k) for x,y in pts]
-        return polygon([(x*cos(a)-y*sin(a), x*sin(a)+y*cos(a)) for x,y in coords],
-                       ink(color, alpha))
-    color = ((255,240,196),(255,194,116),(168,241,239))[hue]
-    rows = list(glow_rows(4, 5, color))
-    for side in (-1,1):
-        rows += shape(side, [(0,1),(9,1),(10,5),(8,9),(5,9),(2,6)],color,167)
-        rows += shape(side, [(0,0),(4,-6),(12,-11),(16,-11),(17,-8),(14,-1),
-                             (9,2),(3,2)],color,219)
-        rows += shape(side, [(2,0),(14,-8),(6,-1)],(255,255,234),221)
-        rows += shape(side, [(9,-5),(11,-7),(12,-5),(11,-4)],(163,103,67),152)
-    rows += shape(1,[(-1,-5),(1,-5),(1,5),(0,7),(-1,4)],(125,82,54),225)
+    return weather_art.spans(f"m{hue}.{angle}.{spread}.{size}")
+
+
+@lru_cache(maxsize=36)
+def stardust(size, level, color):
+    from ambient import glow_rows
+    rows = []
+    for left, y, data in glow_rows(size, level, color):
+        out = bytearray(data)
+        for i in range(0, len(data), 4):
+            x = left+i//4
+            if hypot(x,y) < size:
+                continue
+            gain = 102*exp(-((x-.48*size)**2+(y-.91*size)**2)/(1.85*size))
+            extra = round(gain*(.55+level/26)*(1-data[i+3]/255))
+            for j, c in enumerate((163,100,68,255)):
+                out[i+j] += round(extra*c/255)
+        rows.append((left,y,bytes(out)))
     return rows
 
 
@@ -62,7 +65,7 @@ class Drift:
                               s=rng.uniform(.52,1.17),vx=0.,vy=0.,cool=0))
 
     def frame(self, board, dt, amount, cursor):
-        from ambient import glow_rows, GOLD, WHITE
+        from ambient import GOLD, WHITE
         if not amount:
             self.prev = None
             self.speed = 0
@@ -90,7 +93,7 @@ class Drift:
                 board.spans(x,y,wings(i%3,angle,spread,6+2*round((a.s-.52)*4)))
             else:
                 level = round(8+4*sin(a.p+self.clock*2))
-                board.spans(x,y,glow_rows(2 if i%3==0 else 1,level,GOLD if i%4 else WHITE))
+                board.spans(x,y,stardust(2 if i%3==0 else 1,level,GOLD if i%4 else WHITE))
         for x,y,u,v,life,size in self.bits:
             board.spans(round(x),round(y),glass()[max(4,2*round(size*life/2))])
 

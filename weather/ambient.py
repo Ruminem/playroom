@@ -5,6 +5,7 @@ from functools import lru_cache
 from math import sin, cos, pi
 
 import drift
+import weather_art
 
 KINDS = {81: ("stars", "별자리"), 82: ("ripples", "물의 파문"),
          83: ("flight", "종이비행기"), 84: ("blossom", "벚꽃"),
@@ -65,32 +66,9 @@ def location(i, t):
     return 700+t*157, 368+53*cos(1.82*t)
 
 
-def polygon(points, color):
-    # Horizontal spans keep the cost proportional to sprite height.
-    edges = list(zip(points, points[1:]+points[:1]))
-    rows = []
-    for y in range(math.floor(min(p[1] for p in points)), math.ceil(max(p[1] for p in points))):
-        cuts = sorted(x+(u-x)*(y-b)/(v-b) for (x,b),(u,v) in edges if min(b,v) <= y < max(b,v))
-        for a,b in zip(cuts[::2], cuts[1::2]):
-            left = round(a)
-            rows.append((left, y, color*max(1, round(b)-left)))
-    return rows
-
-
-@lru_cache(maxsize=1800)
+@lru_cache(maxsize=3024)
 def petal(layer, hue, angle, flip):
-    r = (7,13,19)[layer]/100
-    a = angle*pi/18
-    def pt(x,y):
-        x, y = x*r*(.27+.12*flip), y*r
-        return x*cos(a)-y*sin(a), x*sin(a)+y*cos(a)
-    outline = [(0,48),(-22,30),(-36,4),(-37,-20),(-27,-38),(-12,-43),
-               (0,-28),(10,-43),(28,-39),(38,-17),(34,8),(20,31)]
-    color = ((255,210,222),(255,179,202),(255,241,242),(245,155,181))[hue]
-    rows = polygon([pt(*p) for p in outline], ink(color,(128,201,236)[layer]))
-    if layer:
-        rows += polygon([pt(0,46),pt(-9,6),pt(2,-22),pt(4,16),pt(18,6)], ink((235,138,171),190))
-    return rows
+    return weather_art.spans(f"p{layer}.{hue}.{angle}.{flip}")
 
 
 class Scene:
@@ -158,8 +136,10 @@ class Scene:
                     self.point(x,y,color)
             for j,(x,y) in enumerate(points):
                 a = sin(t*1.8+i+j*2)
-                self.spans(x,y,glow_rows(2 if j%3 else 3,round(min(1,amount/40)*(12+2*a)),
-                                         GOLD if (i+j)%4==0 else BLUE))
+                size = 2 if j%3 else 3
+                level = round(min(1,amount/40)*(12+2*a))
+                gold = int((i+j)%4 == 0)
+                self.spans(x, y, weather_art.spans(f"s{size}.{level}.{gold}"))
 
     def ripples(self, t, amount, cursor):
         import ripple
@@ -182,14 +162,8 @@ class Scene:
             xx,yy = location(i,age+.01)
             a = math.atan2((yy-y)*self.sy,abs(xx-x)*self.sx)
             roll = .64+.33*cos(age*2.6+i)
-            def pt(h,v):
-                return ((1 if i!=1 else -1)*(h*cos(a)-v*sin(a))*s*self.scale,
-                        (h*sin(a)+v*cos(a))*s*self.scale)
-            nose,tail,fold = pt(39,-4),pt(-13,4),pt(-16,17*roll)
-            for tri,c in (([nose,pt(-32,-24*roll),tail],(194,218,245)),
-                          ([nose,tail,fold],(103,146,201)),([nose,pt(-5,9),fold],(71,106,164)),
-                          ([nose,pt(-22,5),pt(-5,13*roll)],(239,244,254))):
-                self.spans(round(x*self.sx),round(y*self.sy),polygon(tri,ink(c,int(135+114*s))))
+            pose = weather_art.plane(i, round(41*roll*s), round(math.degrees(a)), self.scale)
+            self.spans(round(x*self.sx), round(y*self.sy), pose)
 
     def blossom(self, t, amount, cursor):
         for x,y,p,k,h,v in self.flowers[:round(2.56*amount)]:

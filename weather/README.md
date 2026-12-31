@@ -101,6 +101,8 @@ PIP 영상이든 지금 타이핑하는 앱이든 모든 창 위로 눈·우박�
 
 ### 동작 확인 방법
 
+- 별빛 모래는 밝은 핵 아래에 옅은 그림자가 지고 빛나방에는 광륜이 생긴다. 큰 회전 눈송이, 긴 빗줄기, 창문 물방울, 별자리, 종이비행기, 벚꽃, 불꽃, 어항 기포와 수도꼭지 물방울은 생성 이미지로 미리 만든 소재를 쓴다. 배경 화면을 읽지 않는다.
+- 소재 동작 확인 방법은 저장소 루트에서 `python weather/weather_art.py` 실행 후 `Weather artwork verified 8505` 확인. 원본 실행과 패키지에 `classic_assets/weather-art.bin`을 포함한다. 실행에 Pillow가 필요하지 않다.
 - 입체 파면 동작 확인 방법은 저장소 루트에서 `python weather/ripple.py` 실행. 승인 프레임과 포인터 독립성, 배율 검사 후 `Ripple frame, pointer independence and scaling passed` 출력. 별도 설치 없이 `python weather/weather.py --kind ripples`로 실행. `classic_assets/ripple.bin`은 생성 이미지의 물결을 4가지 크기로 미리 합성한 전용 BGRA 자료다.
 - 저장소 루트에서 Windows Python 3.14로 `python weather/weather.py --check-isolated` 실행. 시작 등록 레지스트리 검사를 제외하고 마지막에 ‘자체 점검 통과’ 출력. 기존 `--check`는 시작 등록 검사도 포함.
 - 별도 시험 환경에서 `python weather/weather.py --kind stars` 실행 후 별자리·물의 파문·종이비행기·벚꽃을 전환한다. 강도 0에서는 효과가 사라지고 50에서 다시 나타나야 한다. 부드러움은 30·60만 보이고 폭설을 켜고 꺼도 선택값을 유지한다. 예전 120·180 설정은 60으로 읽는다.
