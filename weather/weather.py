@@ -4825,8 +4825,14 @@ class Weather:
             self.walk_pet(dt, now)
         if kind in AMBIENT:
             cursor = None
-            if kind == "blossom" and self.amount and not MAC:
-                hit = torch_pane(self.pieces, self.torch_positions, self.hidden, self.surface.cursor_screen())
+            if self.amount and (kind in ambient.INTERACTIVE or (kind == "blossom" and not MAC)):
+                if MAC:
+                    from cocoa import Point, cls, main_screen, send
+                    point = send(cls("NSEvent"), "mouseLocation", restype=Point)
+                    screen = (point.x, main_screen()[0].s.h-point.y)
+                else:
+                    screen = self.surface.cursor_screen()
+                hit = torch_pane(self.pieces, self.torch_positions, self.hidden, screen)
                 cursor = hit[1:3] if hit else None
             self.ambient.frame(self.surface.pixels, self.stride, dt, self.amount, cursor)
         elif kind == "snow":
@@ -6542,10 +6548,11 @@ def check(*, registry=True):
     App.read_panel(q, SimpleNamespace(stdout=["amount 30\n", "amount x\n", "amount 150\n", "fish 0\n", "rays 101\n",
                                               "fish %d\n" % (FISH_MAX + 1), "bubbles x\n", "fishy 3\n", "2\n",
                                               "40\n", "41\n", "42\n", "43\n", "81\n", "82\n", "83\n", "84\n",
+                                              "85\n", "86\n", "87\n",
                                               "23\n", "77\n", "27\n", "hi\n", "mon on 1 1\n", "mon mode join\n",
                                               "mon mode x\n", "mon on 1\n", "mon up -1\n", "mon sync 2\n", "mon focus 0\n",
                                               "mon\n"]))
-    assert list(q.commands.queue) == [("amount", 30), ("fish", 0), 2, 40, 41, 81, 82, 83, 84, 23, 27, ("mon", "on", 1, 1),
+    assert list(q.commands.queue) == [("amount", 30), ("fish", 0), 2, 40, 41, 81, 82, 83, 84, 85, 86, 87, 23, 27, ("mon", "on", 1, 1),
                                       ("mon", "mode", "join"), ("mon", "focus", 0)], \
         "설정 창은 30·60fps와 새 장면을 받고 폐기한 42·43은 무시"
     if not MAC:  # 트레이 아이콘 왼쪽·오른쪽 클릭 — 메뉴 없이 만들면(weather) 둘 다 설정 창, 메뉴가 있으면(다른 도구) 오른쪽은 메뉴
@@ -7292,6 +7299,35 @@ def check_ambient():
         ambient.Scene("blossom", 320, 180).frame(px, 1280, 0.1, 50, cursor)
         return px
     assert petals(None) != petals((160, 90))
+
+    for kind in ("moths", "crystal", "stardust"):
+        board = ambient.Scene(kind, 640, 360)
+        motion = board.motion
+        a = motion.items[0]
+        a.x = a.ax = 300
+        a.y = a.ay = 180
+        motion.prev = (185,180)
+        motion.tick([a], (230,180) if kind != "crystal" else (290,180))
+        if kind == "crystal":
+            assert a.cool == 75 and len(motion.bits) == 9
+            motion.frame(board, 1/30, 0, None)
+            assert not motion.bits and motion.prev is None
+            a.cool = 0
+            motion.tick([a], (a.x-10,a.y))
+            assert a.cool == 25 and not motion.bits
+        elif kind == "moths":
+            assert a.cool == 48 and a.vx > 10
+        else:
+            assert a.vy > .4
+        # A straight path sampled at 30 Hz must cover both 60 Hz substeps.
+        def trace(rate):
+            scene = ambient.Scene(kind, 320, 180)
+            scene.motion.prev = (20,90)
+            px = bytearray(320*180*4)
+            for i in range(1, rate//2+1):
+                scene.frame(px, 1280, 1/rate, 30, (20+480*i/rate,90))
+            return [(a.x,a.y,a.cool) for a in scene.motion.items]
+        assert trace(30) == trace(60)
 
 
 def check_blizzard():

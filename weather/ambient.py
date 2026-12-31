@@ -4,8 +4,12 @@ import random
 from functools import lru_cache
 from math import sin, cos, pi
 
+import drift
+
 KINDS = {81: ("stars", "별자리"), 82: ("ripples", "물의 파문"),
-         83: ("flight", "종이비행기"), 84: ("blossom", "벚꽃")}
+         83: ("flight", "종이비행기"), 84: ("blossom", "벚꽃"),
+         85: ("moths", "빛나방"), 86: ("crystal", "투명 크리스털"), 87: ("stardust", "별빛 모래")}
+INTERACTIVE = frozenset(drift.COUNTS)
 WHITE = (249, 252, 255)
 BLUE = (161, 216, 255)
 GOLD = (255, 223, 160)
@@ -109,7 +113,8 @@ def petal(layer, hue, angle, flip):
 
 class Scene:
     def __init__(self, kind, width, height):
-        self.draw = getattr(self, kind)
+        self.motion = drift.Drift(kind, width, height) if kind in INTERACTIVE else None
+        self.draw = None if self.motion else getattr(self, kind)
         self.w, self.h = width, height
         self.sx, self.sy = width/1280, height/720
         self.scale = max(.65, min(2, self.sx, self.sy))
@@ -130,6 +135,13 @@ class Scene:
 
     def frame(self, pixels, stride, dt, amount, cursor=None):
         self.t += dt
+        if self.motion:
+            self.px, self.stride = pixels, stride
+            try:
+                self.motion.frame(self, dt, amount, cursor)
+            finally:
+                self.px = None
+            return
         if not amount:
             return
         self.px, self.stride = pixels, stride
