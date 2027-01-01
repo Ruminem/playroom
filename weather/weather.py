@@ -7314,6 +7314,54 @@ def check_ambient():
         return px
     assert petals(None) != petals((160, 90))
 
+    # Moth rows contain transparent padding. A later sprite must not erase
+    # the earlier sprite, and partially transparent halos use source-over.
+    from drift import wings
+    scene = ambient.Scene("moths", 100, 100)
+    scene.stride = 400
+    def moths(specs, blend=True):
+        scene.px = bytearray(scene.stride*scene.h)
+        for x, y, rows in specs:
+            (scene.blend_spans if blend else scene.spans)(x, y, rows)
+        return bytes(scene.px)
+    m1, m2 = (50, 50, wings(0, 0, 3, 12)), (58, 50, wings(1, 3, 4, 12))
+    for a, b in ((m1, m2), (m2, m1)):
+        under, over = moths([a], False), moths([b], False)
+        assert moths([a]) == under, "single sprite unchanged"
+        assert any(under[i] and not over[i] for i in range(3, len(under), 4))
+        expected = bytearray(len(under))
+        for i in range(0, len(under), 4):
+            for c in range(4):
+                expected[i+c] = over[i+c] + under[i+c]*(255-over[i+3])//255
+        actual = moths([a, b])
+        assert actual == expected and all(actual[i] >= under[i]
+                                         for i in range(3, len(actual), 4))
+    # Real Drift.frame dispatches the same operation for coincident moths.
+    for i, a in enumerate(scene.motion.items[:2]):
+        a.x, a.y, a.vx, a.vy, a.p, a.s = 50+i*8, 50, 0, 0, 0, 1.17
+    pair = [(50+i*8, 50, wings(i, 6, 5, 12)) for i in range(2)]
+    expected = moths(pair)
+    actual = bytearray(len(expected))
+    scene.frame(actual, 400, 0, 5)
+    assert actual == expected
+    # On both dark and bright backgrounds, a fully transparent source texel
+    # preserves the prior moth exactly (the removed square-cutout symptom).
+    under, over = (moths([m]) for m in pair)
+    for bg in (12, 245):
+        for i in range(0, len(actual), 4):
+            if not over[i+3]:
+                assert all(actual[i+c] + bg*(255-actual[i+3])//255 ==
+                           under[i+c] + bg*(255-under[i+3])//255 for c in range(3))
+
+    # Bounds/padded stride: left, right, top and bottom clipping must preserve
+    # bytes outside the drawable area and transparent pixels in existing rows.
+    scene.stride = 416
+    scene.px = bytearray(b"\x11"*(scene.stride*scene.h))
+    for x, y in ((0, 0), (99, 99), (-10, 50), (110, 50)):
+        scene.blend_spans(x, y, m1[2])
+    assert all(scene.px[y*scene.stride+400:(y+1)*scene.stride] == b"\x11"*16
+               for y in range(scene.h))
+
     for kind in ("moths", "crystal", "stardust"):
         board = ambient.Scene(kind, 640, 360)
         motion = board.motion

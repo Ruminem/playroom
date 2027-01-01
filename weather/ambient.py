@@ -29,6 +29,11 @@ def ink(rgb, alpha):
     return bytes((b*alpha//255, g*alpha//255, r*alpha//255, alpha))
 
 
+@lru_cache(maxsize=1)
+def alpha_lut():
+    return tuple(bytes(value*k//255 for value in range(256)) for k in range(256))
+
+
 def line(x, y, u, v):
     steps = max(1, round(max(abs(x-u), abs(y-v))))
     return tuple((round(x+(u-x)*j/steps), round(y+(v-y)*j/steps)) for j in range(steps+1))
@@ -124,6 +129,38 @@ class Scene:
                 if lo < hi:
                     off = yy*self.stride
                     self.px[off+lo:off+hi] = data[lo-left:hi-left]
+
+    def blend_spans(self, x, y, rows):
+        """Draw premultiplied BGRA sprites over each other without erasing their halos."""
+        lut = alpha_lut()
+        for dx, dy, data in rows:
+            yy, left = y+dy, (x+dx)*4
+            if not 0 <= yy < self.h:
+                continue
+            lo, hi = max(0, left), min(self.w*4, left+len(data))
+            if lo >= hi:
+                continue
+            off = yy*self.stride
+            src = data[lo-left:hi-left]
+            dst = self.px[off+lo:off+hi]
+            # Most sprites do not overlap: copy onto a clear row at full speed.
+            if not int.from_bytes(dst, "little"):
+                self.px[off+lo:off+hi] = src
+                continue
+            out = bytearray(dst)
+            for i in range(0, len(src), 4):
+                a = src[i+3]
+                if not a:
+                    continue
+                if a == 255 or not out[i+3]:
+                    out[i:i+4] = src[i:i+4]
+                    continue
+                scale = lut[255-a]
+                out[i] = src[i] + scale[out[i]]
+                out[i+1] = src[i+1] + scale[out[i+1]]
+                out[i+2] = src[i+2] + scale[out[i+2]]
+                out[i+3] = a + scale[out[i+3]]
+            self.px[off+lo:off+hi] = out
 
     def stars(self, t, amount, cursor):
         for x,y,p in self.dust[:round(4.1*amount)]:

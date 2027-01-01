@@ -90,7 +90,7 @@ class Drift:
             elif self.kind == "moths":
                 angle = round(atan2(a.vy,a.vx)*12/pi+6)%24
                 spread = 1+round(4*abs(cos(self.clock*10+a.p)))
-                board.spans(x,y,wings(i%3,angle,spread,6+2*round((a.s-.52)*4)))
+                board.blend_spans(x,y,wings(i%3,angle,spread,6+2*round((a.s-.52)*4)))
             else:
                 level = round(8+4*sin(a.p+self.clock*2))
                 board.spans(x,y,stardust(2 if i%3==0 else 1,level,GOLD if i%4 else WHITE))
