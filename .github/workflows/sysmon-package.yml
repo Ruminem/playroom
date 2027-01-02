@@ -1,0 +1,122 @@
+name: Sysmon Windows package
+on:
+  push:
+    branches: ['release/sysmon-six-themes-20270102']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Source regression checks
+        run: |
+          python sysmon/sysmon.py --check
+          if ($LASTEXITCODE) { throw 'Source checks failed' }
+      - name: Build Sysmon only
+        run: |
+          python -m pip install "pyinstaller==6.22.3"
+          if ($LASTEXITCODE) { throw 'PyInstaller install failed' }
+          python -m PyInstaller --noconfirm --onefile --windowed --log-level WARN --name sysmon --python-option 'X utf8' `
+            --paths "$PWD/shared" --distpath dist --workpath build --specpath build sysmon/sysmon.py
+          if ($LASTEXITCODE) { throw 'Sysmon build failed' }
+      - name: Actual EXE off-screen GDI and profile verification
+        run: |
+          $out = Join-Path $PWD 'qa'
+          $p = Start-Process dist/sysmon.exe -ArgumentList "--check-release `"$out`"" -WindowStyle Hidden -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(90000)) { Stop-Process -Id $p.Id -Force; throw 'Packaged QA timed out' }
+          if ($p.ExitCode -ne 0 -or !(Test-Path "$out/report.json")) { throw 'Packaged QA failed' }
+          $report = Get-Content "$out/report.json" -Raw | ConvertFrom-Json
+          Get-Content "$out/report.json"
+          if (!$report.frozen -or $report.gdi_frames -ne 96 -or $report.menu_transitions -ne 11 -or
+              $report.legacy_cases -lt 9 -or !$report.fresh_profile -or !$report.restart_saved_selection -or
+              ($report.themes -join ',') -ne 'slate,folio,orbit,trace,index,relay') { throw 'Incomplete packaged QA' }
+          foreach ($png in $report.png_sha256.PSObject.Properties) {
+            if ((Get-FileHash "$out/$($png.Name)" -Algorithm SHA256).Hash -ne $png.Value) { throw 'PNG digest mismatch' }
+          }
+      - name: Packaged live toggle, stop, and restart on disposable runner
+        run: |
+          Add-Type -Namespace Verify -Name Win -MemberDefinition @"
+          [System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+          public static extern IntPtr FindWindow(string c, string n);
+          public static bool TrayOpen() { return FindWindow("PlayroomSysmonTray", null) != IntPtr.Zero; }
+          "@
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'sysmon-isolated-profile'
+          $env:TEMP = Join-Path $env:RUNNER_TEMP 'sysmon-isolated-temp'
+          $env:TMP = $env:TEMP
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA/playroom", $env:TEMP | Out-Null
+          $settings = Join-Path $env:LOCALAPPDATA 'playroom/sysmon.json'
+          if ([Verify.Win]::TrayOpen() -or (Test-Path $settings)) { throw 'Runner profile not fresh' }
+          function Wait-Tray {
+            param([System.Diagnostics.Process]$Process)
+            $null = $Process.Handle
+            for ($n=0; $n -lt 30; $n++) {
+              if ($Process.HasExited) { throw "Sysmon exited on launch: $($Process.ExitCode)" }
+              if ([Verify.Win]::TrayOpen()) { return }
+              Start-Sleep -Seconds 1
+            }
+            throw 'No Sysmon tray'
+          }
+          function Stop-Checked {
+            param([System.Diagnostics.Process]$Process, [string]$Action)
+            $stop = Start-Process dist/sysmon.exe -ArgumentList $Action -WindowStyle Hidden -PassThru
+            $null = $stop.Handle
+            if (!$stop.WaitForExit(20000) -or $stop.ExitCode -ne 0) { throw "Sysmon $Action did not succeed" }
+            if (!$Process.WaitForExit(20000) -or $Process.ExitCode -ne 0) { throw "Sysmon did not stop cleanly" }
+            if ([Verify.Win]::TrayOpen()) { throw 'Tray remained' }
+          }
+          $running = $null
+          try {
+            $running = Start-Process dist/sysmon.exe -ArgumentList '--toggle' -WindowStyle Hidden -PassThru
+            Wait-Tray $running
+            Start-Sleep -Seconds 2
+            Stop-Checked $running '--toggle'
+            if (Test-Path $settings) { throw 'Fresh settings unexpectedly overwritten' }
+            '{"theme":"pixel","mem":"pct","io":true}' | Set-Content $settings -Encoding utf8
+            $running = Start-Process dist/sysmon.exe -WindowStyle Hidden -PassThru
+            Wait-Tray $running
+            Start-Sleep -Seconds 2
+            Stop-Checked $running '--stop'
+            $s = Get-Content $settings -Raw | ConvertFrom-Json
+            if ($s.theme -ne 'pixel' -or $s.mem -ne 'pct' -or !$s.io) { throw 'Migration altered existing file' }
+            '{"theme":"relay","mem":"both","io":true}' | Set-Content $settings -Encoding utf8
+            $saved = (Get-FileHash $settings).Hash
+            foreach ($i in 1..2) {
+              $running = Start-Process dist/sysmon.exe -ArgumentList '--toggle' -WindowStyle Hidden -PassThru
+              Wait-Tray $running
+              Start-Sleep -Seconds 2
+              Stop-Checked $running '--toggle'
+              if ((Get-FileHash $settings).Hash -ne $saved) { throw 'Saved profile altered' }
+            }
+            Write-Host 'Packaged fresh, pixel migration, Relay restart, toggle and stop passed.'
+          } finally {
+            if ($running -and !$running.HasExited) { Stop-Process -Id $running.Id -Force }
+          }
+      - name: Verify release digests
+        run: |
+          (Get-FileHash dist/sysmon.exe -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content dist/sysmon.sha256 -Encoding ascii
+          (Get-FileHash sysmon/sysmon_themes.py -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content qa/sysmon_themes.sha256 -Encoding ascii
+          Get-Content dist/sysmon.sha256, qa/sysmon_themes.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sysmon-windows
+          path: |
+            dist/sysmon.exe
+            dist/sysmon.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sysmon-qa
+          path: qa/
+          if-no-files-found: error
